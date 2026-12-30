@@ -18,15 +18,15 @@ Hii ni hatua kwa hatua ya kuiweka **Vortex Premium Market** (App + Admin + Serve
    - **Build Command:** `npm install --include=dev && npm run build`
    - **Start Command:** `npm start`
    - **Health Check:** `/api/health`
-4. Kwenye sehemu ya **Environment Variables**, copy na paste secrets zako zilizopo kutoka AI Studio (ambazo unazitumia):
-   - `INFINITYPAY_API_KEY` *(lazima kwa malipo ya live)*
-   - `INFINITYPAY_WEBHOOK_SECRET` *(kama uliiweka)*
-   - `STORAGE_POOL_JSON` *(au `STORAGE_NODE_1_*` za Cloudflare R2)*
-   - `GEMINI_API_KEY` *(kama unatumia BlizzBot AI)*
-   - `FIREBASE_SERVICE_ACCOUNT_JSON` *(kama uliiweka)*
-   - `RESEND_API_KEY` *(kama unatumia email notifications/OTP)*
-   - *(Secrets za `DOWNLOAD_TOKEN_SECRET`, `VIP_RECEIPT_SECRET`, na `ADMIN_OTP_SECRET` zitajitengeneza zenyewe moja kwa moja kupitia `render.yaml`.)*
-5. Bofya **Apply / Create Web Service** na subiri build ikamilike (~dakika 2–4).
+4. Bofya **Apply / Create Web Service** — Blueprint itaanza kujenga app mara moja bila kukulazimisha kujaza secrets zote hapo hapo.
+5. Ukimaliza kuunda service, fungua **Environment** (kwenye menu ya kushoto ya Render) kisha ongeza **Environment Variables** zile tu unazotumia kutoka AI Studio:
+   - `INFINITYPAY_API_KEY` *(muhimu kwa malipo halisi — copy kutoka AI Studio Secrets au InfinityPay Dashboard)*
+   - `STORAGE_POOL_JSON` *(muhimu kama unatumia Cloudflare R2 kuhifadhi APK/picha)*
+   - `INFINITYPAY_WEBHOOK_SECRET` *(hiari — kama uliiweka kwenye InfinityPay)*
+   - `GEMINI_API_KEY` *(hiari — kwa BlizzBot AI pekee)*
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` *(hiari — Firebase client config tayari ipo kwenye `firebase-applet-config.json`)*
+   - `RESEND_API_KEY` *(hiari — kama unatumia email notifications/OTP)*
+   - *(Secrets za `DOWNLOAD_TOKEN_SECRET`, `VIP_RECEIPT_SECRET`, na `ADMIN_OTP_SECRET` zinajitengeneza zenyewe moja kwa moja.)*
 
 ---
 

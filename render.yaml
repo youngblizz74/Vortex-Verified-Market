@@ -26,15 +26,3 @@ services:
         generateValue: true
       - key: ADMIN_OTP_SECRET
         generateValue: true
-      - key: INFINITYPAY_API_KEY
-        sync: false
-      - key: INFINITYPAY_WEBHOOK_SECRET
-        sync: false
-      - key: STORAGE_POOL_JSON
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: FIREBASE_SERVICE_ACCOUNT_JSON
-        sync: false
-      - key: RESEND_API_KEY
-        sync: false
