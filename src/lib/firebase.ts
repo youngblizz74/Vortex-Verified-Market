@@ -11,7 +11,13 @@ import {
   signOut,
   type UserCredential,
 } from 'firebase/auth';
-import { getFirestore, initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  doc,
+  getDocFromServer,
+  enableNetwork,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const isAdminConsoleRuntime =
@@ -31,7 +37,9 @@ export const db = (() => {
       return initializeFirestore(
         activeApp,
         {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 15 },
+          ignoreUndefinedProperties: true,
         },
         firebaseConfig.firestoreDatabaseId
       );
@@ -41,6 +49,24 @@ export const db = (() => {
   }
   return getFirestore(activeApp, firebaseConfig.firestoreDatabaseId);
 })();
+
+if (typeof window !== 'undefined') {
+  let reconnectTimer: number | null = null;
+  const scheduleReconnect = () => {
+    if (navigator.onLine === false) return;
+    if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      void enableNetwork(db).catch(() => {});
+    }, 250);
+  };
+  window.addEventListener('online', scheduleReconnect);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      scheduleReconnect();
+    }
+  });
+}
 export const auth = getAuth(activeApp);
 export const adminAuth = isAdminConsoleRuntime ? auth : getAuth(adminApp);
 
@@ -163,39 +189,52 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let activeConnectionProbe: Promise<boolean> | null = null;
+
 export async function testFirestoreConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }
+  if (activeConnectionProbe) {
+    return activeConnectionProbe;
+  }
   const probe = async () => {
+    await enableNetwork(db).catch(() => {});
     await getDocFromServer(doc(db, 'system', 'seed_v1'));
     return true;
   };
-  try {
-    return await probe();
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    const isOffline =
-      msg.includes('the client is offline') ||
-      msg.includes('Could not reach Cloud Firestore backend') ||
-      msg.includes('unavailable');
-    if (isOffline) {
-      // Retry once after a brief delay to absorb cold-start / iframe proxy latency
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      try {
-        return await probe();
-      } catch (retryErr) {
-        const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+  activeConnectionProbe = (async () => {
+    try {
+      return await probe();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const isOffline =
+        msg.includes('the client is offline') ||
+        msg.includes('Could not reach Cloud Firestore backend') ||
+        msg.includes('unavailable');
+      if (isOffline) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-          console.warn('Firestore unavailable: browser appears to be offline.');
-        } else {
-          console.warn('Firestore connectivity check delayed:', retryMsg);
+          return false;
         }
-        return false;
+        try {
+          return await probe();
+        } catch (retryErr) {
+          const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            console.warn('Firestore unavailable: browser appears to be offline.');
+          } else {
+            console.warn('Firestore connectivity check delayed:', retryMsg);
+          }
+          return false;
+        }
       }
+      return true;
+    } finally {
+      activeConnectionProbe = null;
     }
-    return true;
-  }
+  })();
+  return activeConnectionProbe;
 }
 
 export async function provisionAuthUserWithEmailPassword(
