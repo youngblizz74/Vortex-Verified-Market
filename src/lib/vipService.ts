@@ -1088,21 +1088,36 @@ export async function adminFetchAllVipData(): Promise<{
   supportTickets: VipSupportTicket[];
 }> {
   try {
+    const emptyDocs = { empty: true, docs: [], exists: () => false, data: () => ({}) } as const;
+    const safeDocs = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
+      p.catch((err) => {
+        console.warn(`adminFetchAllVipData (${label}) warning:`, err);
+        return fallback;
+      });
+
     const [pSnap, sSnap, mSnap, paySnap, eSnap, oSnap, cSnap, ordSnap, redSnap, supSnap] = await Promise.all([
-      getDocs(query(collection(db, 'vipPlans'), limit(30))),
-      getDoc(doc(db, 'vipSettings', 'global')),
-      getDocs(query(collection(db, 'vipMemberships'), limit(150))),
-      getDocs(query(collection(db, 'vipPayments'), orderBy('createdAt', 'desc'), limit(100))).catch(() =>
-        getDocs(query(collection(db, 'vipPayments'), limit(100)))
+      safeDocs('vipPlans', getDocs(query(collection(db, 'vipPlans'), limit(30))), emptyDocs as never),
+      safeDocs('vipSettings', getDoc(doc(db, 'vipSettings', 'global')), emptyDocs as never),
+      safeDocs('vipMemberships', getDocs(query(collection(db, 'vipMemberships'), limit(150))), emptyDocs as never),
+      safeDocs(
+        'vipPayments',
+        getDocs(query(collection(db, 'vipPayments'), orderBy('createdAt', 'desc'), limit(100))).catch(() =>
+          getDocs(query(collection(db, 'vipPayments'), limit(100)))
+        ),
+        emptyDocs as never
       ),
-      getDocs(query(collection(db, 'vipMembershipEvents'), orderBy('createdAt', 'desc'), limit(100))).catch(() =>
-        getDocs(query(collection(db, 'vipMembershipEvents'), limit(100)))
+      safeDocs(
+        'vipMembershipEvents',
+        getDocs(query(collection(db, 'vipMembershipEvents'), orderBy('createdAt', 'desc'), limit(100))).catch(() =>
+          getDocs(query(collection(db, 'vipMembershipEvents'), limit(100)))
+        ),
+        emptyDocs as never
       ),
-      getDocs(query(collection(db, 'vipOffers'), limit(80))),
-      getDocs(query(collection(db, 'vipCampaigns'), limit(40))),
-      getDocs(query(collection(db, 'vipOrders'), limit(100))),
-      getDocs(query(collection(db, 'vipRedemptions'), limit(100))),
-      getDocs(query(collection(db, 'vipSupport'), limit(80))),
+      safeDocs('vipOffers', getDocs(query(collection(db, 'vipOffers'), limit(80))), emptyDocs as never),
+      safeDocs('vipCampaigns', getDocs(query(collection(db, 'vipCampaigns'), limit(40))), emptyDocs as never),
+      safeDocs('vipOrders', getDocs(query(collection(db, 'vipOrders'), limit(100))), emptyDocs as never),
+      safeDocs('vipRedemptions', getDocs(query(collection(db, 'vipRedemptions'), limit(100))), emptyDocs as never),
+      safeDocs('vipSupport', getDocs(query(collection(db, 'vipSupport'), limit(80))), emptyDocs as never),
     ]);
 
     return {

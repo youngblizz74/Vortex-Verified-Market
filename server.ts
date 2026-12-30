@@ -2160,13 +2160,24 @@ async function probeInfinityPayDirectBalance(): Promise<InfinityPayWalletProbeCa
     }
   }
 
-  const candidatePaths = ['/v1/balance', '/v1/wallet/balance', '/v1/wallet', '/v1/merchant/balance'];
+  const candidatePaths = [
+    '/v1/balance',
+    '/v1/wallet/balance',
+    '/v1/wallet',
+    '/v1/merchant/balance',
+    '/v1/account',
+    '/v1/merchant',
+    '/v1/profile',
+    '/v1/me',
+  ];
   const balanceKeys = [
     'available_balance_tzs',
     'balance_tzs',
     'wallet_balance_tzs',
     'available_balance',
     'wallet_balance',
+    'net_balance_tzs',
+    'net_balance',
     'current_balance',
     'balance',
   ];
@@ -2248,6 +2259,132 @@ async function probeInfinityPayDirectBalance(): Promise<InfinityPayWalletProbeCa
   return fallback;
 }
 
+interface InfinityPayUpstreamCollectionSummary {
+  collectedTzs: number;
+  pendingTzs: number;
+  confirmedCount: number;
+  pendingCount: number;
+  failedCount: number;
+  recentTransactions: Array<{
+    txId: string;
+    itemTitle: string;
+    carrierName: string;
+    maskedPhone: string;
+    reference: string;
+    amountTzs: number;
+    amountUsd: number;
+    status: 'expired' | 'failed' | 'pending_pin' | 'succeeded';
+    mode: 'live' | 'sandbox';
+    createdAtMs: number;
+  }>;
+}
+
+let infinityPayCollectionsCache: {
+  checkedAtMs: number;
+  data: InfinityPayUpstreamCollectionSummary | null;
+} | null = null;
+
+async function fetchInfinityPayUpstreamCollections(
+  forceRefresh: boolean,
+  tzsRate: number
+): Promise<InfinityPayUpstreamCollectionSummary | null> {
+  const now = Date.now();
+  if (!forceRefresh && infinityPayCollectionsCache && now - infinityPayCollectionsCache.checkedAtMs < 60_000) {
+    return infinityPayCollectionsCache.data;
+  }
+
+  const listPaths = ['/v1/collections?limit=100', '/v1/transactions?limit=100'];
+  for (const listPath of listPaths) {
+    try {
+      const upstream = await infinityPayRequest(listPath, { method: 'GET' });
+      if (!upstream.ok || upstream.json.success === false) continue;
+
+      const rawItems = Array.isArray(upstream.json.data)
+        ? upstream.json.data
+        : Array.isArray(upstream.json.collections)
+          ? upstream.json.collections
+          : Array.isArray(upstream.json.transactions)
+            ? upstream.json.transactions
+            : Array.isArray((upstream.json.data as Record<string, unknown> | undefined)?.items)
+              ? ((upstream.json.data as Record<string, unknown>).items as unknown[])
+              : Array.isArray((upstream.json.data as Record<string, unknown> | undefined)?.collections)
+                ? ((upstream.json.data as Record<string, unknown>).collections as unknown[])
+                : null;
+      if (!rawItems) continue;
+
+      let collectedTzs = 0;
+      let pendingTzs = 0;
+      let confirmedCount = 0;
+      let pendingCount = 0;
+      let failedCount = 0;
+      const recentTransactions: InfinityPayUpstreamCollectionSummary['recentTransactions'] = [];
+
+      for (const raw of rawItems) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const rawStatus = String(item.status || '').trim().toLowerCase();
+        const amountVal =
+          parseInfinityBalanceNumber(item.amount_tzs ?? item.amount ?? item.total_amount) ?? 0;
+        const netVal = parseInfinityBalanceNumber(item.net_amount ?? item.merchant_amount);
+        const displayAmount = Math.round(Math.max(0, amountVal));
+        const reference = String(item.reference || item.id || item.collection_id || '');
+        const phoneStr = String(item.phone || item.msisdn || '');
+        const maskedPhone =
+          phoneStr.length >= 4 ? `***${phoneStr.slice(-4)}` : '***';
+        const createdIso = String(item.created_at || item.createdAt || '');
+        const createdAtMs = createdIso ? Date.parse(createdIso) || 0 : 0;
+
+        let mappedStatus: 'expired' | 'failed' | 'pending_pin' | 'succeeded' = 'pending_pin';
+        if (isInfinityPayPaymentSettled(item, rawStatus)) {
+          mappedStatus = 'succeeded';
+          collectedTzs += displayAmount;
+          confirmedCount += 1;
+        } else if (INFINITYPAY_FAIL_STATUSES.includes(rawStatus)) {
+          mappedStatus = 'failed';
+          failedCount += 1;
+        } else {
+          pendingTzs += displayAmount;
+          pendingCount += 1;
+        }
+
+        if (recentTransactions.length < 8) {
+          recentTransactions.push({
+            txId: reference || `ip_${recentTransactions.length}`,
+            itemTitle: String(
+              item.description ||
+                (netVal !== null ? `InfinityPay (Net TZS ${Math.round(netVal)})` : 'InfinityPay Collection')
+            ),
+            carrierName: String(item.operator || item.channel || item.provider || 'InfinityPay'),
+            maskedPhone,
+            reference,
+            amountTzs: displayAmount,
+            amountUsd: Number((displayAmount / Math.max(1, tzsRate)).toFixed(2)),
+            status: mappedStatus,
+            mode: isInfinityPaySandboxKey() ? 'sandbox' : 'live',
+            createdAtMs,
+          });
+        }
+      }
+
+      const result: InfinityPayUpstreamCollectionSummary = {
+        collectedTzs,
+        pendingTzs,
+        confirmedCount,
+        pendingCount,
+        failedCount,
+        recentTransactions,
+      };
+      infinityPayCollectionsCache = { checkedAtMs: now, data: result };
+      return result;
+    } catch {
+      // Try next list path
+    }
+  }
+
+  infinityPayCollectionsCache = { checkedAtMs: now, data: null };
+  return null;
+}
+
 app.get('/api/payments/infinitypay/wallet', requireAuth, async (req: AuthedRequest, res: Response) => {
   if (!isVerifiedAdminRequest(req)) {
     res.status(403).json({ success: false, error: 'Administrator access required.' });
@@ -2281,7 +2418,7 @@ app.get('/api/payments/infinitypay/wallet', requireAuth, async (req: AuthedReque
       pendingCount: 0,
       failedCount: 0,
       checkedAt,
-      error: 'INFINITYPAY_API_KEY is not configured in AI Studio Settings → Secrets.',
+      error: 'INFINITYPAY_API_KEY is not configured in Environment Variables / Secrets.',
     });
     return;
   }
@@ -2289,11 +2426,14 @@ app.get('/api/payments/infinitypay/wallet', requireAuth, async (req: AuthedReque
   const forceRefresh = String(req.query.refresh || '') === '1';
   if (forceRefresh) {
     infinityPayBalanceCache = null;
+    infinityPayCollectionsCache = null;
   }
 
-  const [probe, persistedTxs] = await Promise.all([
+  const tzsRate = fxCache.rates.TZS || BASELINE_FX_RATES.TZS || 2650;
+  const [probe, persistedTxs, upstreamCollections] = await Promise.all([
     probeInfinityPayDirectBalance(),
     listMobileMoneyTxs<MobileMoneyTxRecord>(500),
+    fetchInfinityPayUpstreamCollections(forceRefresh, tzsRate),
   ]);
 
   const txById = new Map<string, MobileMoneyTxRecord>();
@@ -2381,7 +2521,7 @@ app.get('/api/payments/infinitypay/wallet', requireAuth, async (req: AuthedReque
     }
   }
   infinityTxs.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-  const recentTransactions = infinityTxs.slice(0, 8).map((tx) => ({
+  let recentTransactions = infinityTxs.slice(0, 8).map((tx) => ({
     txId: tx.txId,
     itemTitle: tx.itemTitle,
     carrierName: tx.carrierName,
@@ -2394,7 +2534,21 @@ app.get('/api/payments/infinitypay/wallet', requireAuth, async (req: AuthedReque
     createdAtMs: tx.createdAtMs || 0,
   }));
 
-  const tzsRate = fxCache.rates.TZS || BASELINE_FX_RATES.TZS || 2650;
+  if (upstreamCollections && upstreamCollections.collectedTzs > trackedCollectedTzs) {
+    trackedCollectedTzs = upstreamCollections.collectedTzs;
+    confirmedCount = Math.max(confirmedCount, upstreamCollections.confirmedCount);
+    if (recentTransactions.length === 0 && upstreamCollections.recentTransactions.length > 0) {
+      recentTransactions = upstreamCollections.recentTransactions;
+    }
+  }
+  if (upstreamCollections && pendingCollectedTzs === 0 && upstreamCollections.pendingTzs > 0) {
+    pendingCollectedTzs = upstreamCollections.pendingTzs;
+    pendingCount = Math.max(pendingCount, upstreamCollections.pendingCount);
+  }
+  if (upstreamCollections) {
+    failedCount = Math.max(failedCount, upstreamCollections.failedCount);
+  }
+
   const trackedCollectedUsd = Number((trackedCollectedTzs / tzsRate).toFixed(2));
   const walletBalanceUsd =
     probe.walletBalanceTzs !== null

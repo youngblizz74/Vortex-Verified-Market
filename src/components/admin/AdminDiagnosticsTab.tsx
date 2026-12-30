@@ -89,6 +89,16 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
 
       if (storageRes.status === 'fulfilled') {
         const s = storageRes.value;
+        const pool = s.pool;
+        const hasPoolIssues = Boolean(pool?.configured && s.backend !== 'multi_pool') || Boolean(pool?.configWarnings?.length);
+        const nodeSummary =
+          pool?.nodes && pool.nodes.length > 0
+            ? ` [${pool.nodes.map((n) => `${n.label}: ${n.healthy ? 'OK' : n.error || 'ERR'}`).join(', ')}]`
+            : '';
+        const warnSummary =
+          pool?.configWarnings && pool.configWarnings.length > 0
+            ? ` Warnings: ${pool.configWarnings.join(' ')}`
+            : '';
         results.push({
           id: 'storage-vault',
           timestamp: s.checkedAt || nowIso,
@@ -96,16 +106,20 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
           label: `Storage Vault (${
             s.backend === 'multi_pool'
               ? 'Multi-Project Pool'
-              : s.backend === 'gcs'
-                ? 'Cloud Bucket'
-                : 'Local Server Disk'
+              : hasPoolIssues
+                ? 'R2 Pool (Check Nodes)'
+                : s.backend === 'gcs'
+                  ? 'Cloud Bucket'
+                  : 'Local Server Disk'
           })`,
           message: `${s.apkCount} APK(s) (${s.apkTotalLabel}) • ${s.assetCount} image asset(s) (${s.assetTotalLabel})${
-            s.backend === 'multi_pool' && s.pool
-              ? ` — ${s.pool.healthyNodeCount}/${s.pool.nodeCount} projects online (${s.pool.combinedFreeLabel} free of ${s.pool.combinedCapacityLabel}).`
-              : s.cloudBucketConfigured
-                ? ''
-                : ' — Local disk only; configure STORAGE_NODE_* (or STORAGE_POOL_JSON) for persistent multi-project storage.'
+            s.backend === 'multi_pool' && pool
+              ? ` — ${pool.healthyNodeCount}/${pool.nodeCount} projects online (${pool.combinedFreeLabel} free of ${pool.combinedCapacityLabel}).${warnSummary}`
+              : hasPoolIssues
+                ? ` — ${pool?.healthyNodeCount ?? 0}/${pool?.nodeCount ?? 0} projects online.${nodeSummary}${warnSummary}`
+                : s.cloudBucketConfigured
+                  ? ''
+                  : ' — Local disk only; configure STORAGE_NODE_* (or STORAGE_POOL_JSON) for persistent multi-project storage.'
           }`,
         });
       } else {

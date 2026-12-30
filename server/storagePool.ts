@@ -46,6 +46,7 @@ export interface StoragePoolSummary {
   combinedUsedPct: number;
   totalObjectCount: number;
   nodes: StoragePoolNodeStats[];
+  configWarnings?: string[];
 }
 
 export interface PooledHeadResult {
@@ -127,27 +128,49 @@ function isValidSecretAccessKey(secretAccessKey: string): boolean {
   return secretAccessKey.length >= 16 && !/\s/.test(secretAccessKey);
 }
 
-function normalizeEndpoint(raw: string): string {
+function normalizeEndpoint(raw: string, bucketHint?: string): string {
   const cleaned = raw.trim().replace(/\/+$/, '');
   try {
     const u = new URL(cleaned);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    // Cloudflare R2 bucket dashboard shows S3 API URL as https://<acct>.r2.cloudflarestorage.com/<bucket>.
+    // Since path-style signing appends /<bucket> automatically, strip any matching or single-segment bucket path on R2 endpoints.
+    if (u.hostname.toLowerCase().endsWith('.r2.cloudflarestorage.com')) {
+      const pathSeg = u.pathname.replace(/^\/+|\/+$/g, '');
+      if (pathSeg && (!bucketHint || pathSeg.toLowerCase() === bucketHint.toLowerCase() || !pathSeg.includes('/'))) {
+        return u.origin;
+      }
+    }
     return u.origin + (u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, ''));
   } catch {
     return '';
   }
 }
 
+let lastLoadWarnings: string[] = [];
+
 export function loadStoragePoolNodes(): StoragePoolNode[] {
   const nodes: StoragePoolNode[] = [];
   const seenIds = new Set<string>();
+  const warnings: string[] = [];
 
   const pushNode = (candidate: Partial<StoragePoolNode>, idx: number) => {
-    const endpoint = normalizeEndpoint(String(candidate.endpoint || ''));
     const bucket = String(candidate.bucket || '').trim();
+    const endpoint = normalizeEndpoint(String(candidate.endpoint || ''), bucket);
     const accessKeyId = String(candidate.accessKeyId || '').trim();
     const secretAccessKey = String(candidate.secretAccessKey || '').trim();
-    if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return;
+    const labelRef = String(candidate.label || candidate.id || `Node ${idx + 1}`).trim();
+    if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
+      if (endpoint || bucket || accessKeyId || secretAccessKey) {
+        const missing: string[] = [];
+        if (!endpoint) missing.push('ENDPOINT');
+        if (!bucket) missing.push('BUCKET');
+        if (!accessKeyId) missing.push('ACCESS_KEY_ID');
+        if (!secretAccessKey) missing.push('SECRET_ACCESS_KEY');
+        warnings.push(`${labelRef}: missing ${missing.join(', ')}.`);
+      }
+      return;
+    }
 
     let id = sanitizeNodeId(String(candidate.id || ''), idx);
     while (seenIds.has(id)) {
@@ -155,6 +178,8 @@ export function loadStoragePoolNodes(): StoragePoolNode[] {
     }
 
     if (!isValidBucketName(bucket)) {
+      const msg = `${labelRef} (${id}): invalid bucket name format.`;
+      warnings.push(msg);
       warnOnce(
         `bucket:${id}:${bucket.length}`,
         `[storagePool] Skipping node ${id}: invalid bucket name format (must be lowercase letters, numbers, dots, or hyphens without '#').`
@@ -162,13 +187,18 @@ export function loadStoragePoolNodes(): StoragePoolNode[] {
       return;
     }
     if (!isValidAccessKeyId(endpoint, accessKeyId)) {
+      const expected = endpoint.includes('.r2.cloudflarestorage.com') ? '32-char hex R2 key' : '16+ char key';
+      const msg = `${labelRef} (${id}): invalid ACCESS_KEY_ID (expected ${expected}, got length ${accessKeyId.length}).`;
+      warnings.push(msg);
       warnOnce(
         `key:${id}:${accessKeyId.length}`,
-        `[storagePool] Skipping node ${id}: invalid accessKeyId (expected ${endpoint.includes('.r2.cloudflarestorage.com') ? '32-char hex R2 key' : '16+ char key'}, got length ${accessKeyId.length}).`
+        `[storagePool] Skipping node ${id}: invalid accessKeyId (expected ${expected}, got length ${accessKeyId.length}).`
       );
       return;
     }
     if (!isValidSecretAccessKey(secretAccessKey)) {
+      const msg = `${labelRef} (${id}): invalid SECRET_ACCESS_KEY length.`;
+      warnings.push(msg);
       warnOnce(
         `secret:${id}:${secretAccessKey.length}`,
         `[storagePool] Skipping node ${id}: invalid secretAccessKey length.`
@@ -265,6 +295,7 @@ export function loadStoragePoolNodes(): StoragePoolNode[] {
     );
   }
 
+  lastLoadWarnings = warnings;
   return nodes;
 }
 
@@ -513,6 +544,7 @@ export async function getStoragePoolSummary(forceRefresh = false): Promise<Stora
   }
 
   const nodes = loadStoragePoolNodes();
+  const configWarnings = [...lastLoadWarnings];
   if (nodes.length === 0) {
     return {
       configured: false,
@@ -527,6 +559,7 @@ export async function getStoragePoolSummary(forceRefresh = false): Promise<Stora
       combinedUsedPct: 0,
       totalObjectCount: 0,
       nodes: [],
+      configWarnings,
     };
   }
 
@@ -563,6 +596,7 @@ export async function getStoragePoolSummary(forceRefresh = false): Promise<Stora
     combinedUsedPct,
     totalObjectCount,
     nodes: statsList,
+    configWarnings,
   };
 
   cachedStats = { value: summary, expiresAt: Date.now() + STATS_CACHE_TTL_MS };

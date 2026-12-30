@@ -1155,6 +1155,7 @@ export interface StoragePoolSummaryStatus {
   combinedUsedPct: number;
   totalObjectCount: number;
   nodes: StoragePoolNodeStatus[];
+  configWarnings?: string[];
 }
 
 export interface StorageVaultStatus {

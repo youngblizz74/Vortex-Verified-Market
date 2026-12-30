@@ -151,11 +151,15 @@ export function AdminPlatformSettingsPage({
   const loadIntegrationStatus = React.useCallback(async () => {
     setCheckingIntegrations(true);
     try {
+      let storageErrorMsg = '';
       const [gwResp, otpResp, healthResp, storageResp] = await Promise.all([
         fetch('/api/payments/gateways/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetch('/api/auth/admin-otp/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetch('/api/health').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetchStorageStatus().catch(() => null),
+        fetchStorageStatus().catch((err) => {
+          storageErrorMsg = err instanceof Error ? err.message : 'Storage check failed';
+          return null;
+        }),
       ]);
       const items: IntegrationCheck[] = [];
       if (gwResp?.gateways) {
@@ -176,7 +180,7 @@ export function AdminPlatformSettingsPage({
                 : 'READY',
           hint: infinityLive
             ? `Active ${infinityMode.toUpperCase()} mode · Webhook: ${String(infinityInfo?.webhookEndpoint || '/api/payments/infinitypay/webhook')}`
-            : 'Set INFINITYPAY_API_KEY (sk_live_* or sk_test_*) and optionally INFINITYPAY_WEBHOOK_SECRET in AI Studio Settings → Secrets.',
+            : 'Set INFINITYPAY_API_KEY (sk_live_* or sk_test_*) in Environment Variables / Secrets.',
         });
         items.push({
           id: 'infinitypay_webhook',
@@ -270,21 +274,45 @@ export function AdminPlatformSettingsPage({
         });
       }
       if (storageResp) {
+        const pool = storageResp.pool;
         const isMultiPool = storageResp.backend === 'multi_pool';
+        const hasPoolConfig = Boolean(pool?.configured || (pool?.configWarnings && pool.configWarnings.length > 0));
+        const nodeDetails =
+          pool?.nodes && pool.nodes.length > 0
+            ? pool.nodes
+                .map((n) => `${n.label}: ${n.healthy ? `OK (${n.usedLabel}/${n.maxLabel})` : `OFF (${n.error || 'unreachable'})`}`)
+                .join(' · ')
+            : '';
+        const warnDetails =
+          pool?.configWarnings && pool.configWarnings.length > 0
+            ? ` Config warnings: ${pool.configWarnings.join(' ')}`
+            : '';
         items.push({
           id: 'storage_vault',
           label: 'APK & Image Storage Vault',
           live: storageResp.cloudBucketConfigured,
           badge: isMultiPool
             ? 'R2 MULTI-POOL'
-            : storageResp.cloudBucketConfigured
-              ? 'CLOUD GCS'
-              : 'LOCAL DISK',
-          hint: isMultiPool && storageResp.pool
-            ? `${storageResp.pool.healthyNodeCount}/${storageResp.pool.nodeCount} node(s) online · ${storageResp.pool.combinedUsedLabel} / ${storageResp.pool.combinedCapacityLabel} used (${storageResp.pool.combinedFreeLabel} free) · ${storageResp.pool.totalObjectCount} cloud object(s).`
-            : storageResp.cloudBucketConfigured
-              ? `Bucket ${storageResp.gcsBucketName} · ${storageResp.apkCount} APK(s) (${storageResp.apkTotalLabel}) · ${storageResp.assetCount} image(s) (${storageResp.assetTotalLabel}).`
-              : `${storageResp.apkCount} APK(s) (${storageResp.apkTotalLabel}) · ${storageResp.assetCount} image(s) (${storageResp.assetTotalLabel}) stored on this server disk only. Set GCS_BUCKET_NAME for shared cloud storage.`,
+            : hasPoolConfig
+              ? 'R2 CHECK NODES'
+              : storageResp.cloudBucketConfigured
+                ? 'CLOUD GCS'
+                : 'LOCAL DISK',
+          hint: isMultiPool && pool
+            ? `${pool.healthyNodeCount}/${pool.nodeCount} node(s) online · ${pool.combinedUsedLabel} / ${pool.combinedCapacityLabel} used (${pool.combinedFreeLabel} free) · ${pool.totalObjectCount} cloud object(s).${warnDetails}`
+            : hasPoolConfig
+              ? `${pool?.healthyNodeCount ?? 0}/${pool?.nodeCount ?? 0} node(s) online.${nodeDetails ? ` ${nodeDetails}.` : ''}${warnDetails}`
+              : storageResp.cloudBucketConfigured
+                ? `Bucket ${storageResp.gcsBucketName} · ${storageResp.apkCount} APK(s) (${storageResp.apkTotalLabel}) · ${storageResp.assetCount} image(s) (${storageResp.assetTotalLabel}).`
+                : `${storageResp.apkCount} APK(s) (${storageResp.apkTotalLabel}) · ${storageResp.assetCount} image(s) (${storageResp.assetTotalLabel}) stored on server disk only. Add STORAGE_NODE_1_* / STORAGE_NODE_2_* in Render Environment.`,
+        });
+      } else if (storageErrorMsg) {
+        items.push({
+          id: 'storage_vault',
+          label: 'APK & Image Storage Vault',
+          live: false,
+          badge: 'AUTH CHECK',
+          hint: `Could not verify R2 storage nodes: ${storageErrorMsg}. Sign in with Google (or verified admin email) and click Check Status.`,
         });
       }
       setIntegrations(items);

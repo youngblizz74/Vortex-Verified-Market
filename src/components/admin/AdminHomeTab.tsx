@@ -447,7 +447,11 @@ export function AdminHomeTab({
                     </>
                   ) : (
                     <>
-                      {displayInfinityConfirmedTzs > 0 ? (
+                      {infinityWallet && !infinityWallet.success && infinityWallet.error ? (
+                        <span className="text-amber-300">
+                          {infinityWallet.error} (Sign in with verified Google Admin account or click Refresh.)
+                        </span>
+                      ) : displayInfinityConfirmedTzs > 0 ? (
                         <>
                           Recorded total (before InfinityPay fees):{' '}
                           <span className="text-emerald-300 font-semibold font-mono">
@@ -486,7 +490,7 @@ export function AdminHomeTab({
                   <span className="text-rose-300">{nexusWallet.error}</span>
                 ) : (
                   <span className="text-amber-300">
-                    Set INFINITYPAY_API_KEY in AI Studio Settings → Secrets to enable live mobile money collections.
+                    Set INFINITYPAY_API_KEY in Environment Variables / Secrets to enable live mobile money collections.
                   </span>
                 )}
               </p>
