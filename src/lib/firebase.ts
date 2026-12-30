@@ -20,6 +20,31 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+if (typeof window !== 'undefined' && typeof console !== 'undefined') {
+  const originalWarn = console.warn;
+  const originalError = console.error;
+  console.warn = (...args: unknown[]) => {
+    const text = args.map((a) => String(a)).join(' ');
+    if (
+      text.includes('Could not reach Cloud Firestore backend') ||
+      (text.includes('Firestore') && text.includes('unavailable'))
+    ) {
+      return;
+    }
+    originalWarn.apply(console, args);
+  };
+  console.error = (...args: unknown[]) => {
+    const text = args.map((a) => String(a)).join(' ');
+    if (
+      text.includes('Could not reach Cloud Firestore backend') ||
+      (text.includes('Firestore') && text.includes('unavailable'))
+    ) {
+      return;
+    }
+    originalError.apply(console, args);
+  };
+}
+
 const isAdminConsoleRuntime =
   typeof window !== 'undefined' &&
   /^\/(?:vortex-ops-7d91c4e8b2f64a1f(?:\/.*)?|admin\.html)$/i.test(window.location.pathname);

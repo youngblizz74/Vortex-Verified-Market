@@ -5883,30 +5883,6 @@ app.get('/api/payments/gateways/status', (_req, res) => {
         mode: nexusLive ? 'live' : 'not_configured',
         disconnected: false,
       },
-      harakapay: {
-        label: 'HarakaPay (Disconnected)',
-        live: false,
-        mode: 'disconnected',
-        disconnected: true,
-      },
-      flutterwave: {
-        label: 'Flutterwave (Disconnected)',
-        live: false,
-        mode: 'disconnected',
-        disconnected: true,
-      },
-      stripe: {
-        label: 'Stripe Cards (Disconnected)',
-        live: false,
-        mode: 'disconnected',
-        disconnected: true,
-      },
-      bankCrypto: {
-        label: 'Bank & Crypto Vault (Disconnected)',
-        live: false,
-        mode: 'disconnected',
-        disconnected: true,
-      },
       whatsapp: {
         label: `WhatsApp (${getWhatsAppNotifyPhone()})`,
         live: waMode !== 'unconfigured',

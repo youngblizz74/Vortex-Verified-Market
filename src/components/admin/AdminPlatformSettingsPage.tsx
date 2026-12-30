@@ -224,13 +224,6 @@ export function AdminPlatformSettingsPage({
           hint: nexusHint,
         });
         items.push({
-          id: 'legacy_disconnected',
-          label: 'HarakaPay / AzamPay / Flutterwave / Stripe / PayPal',
-          live: false,
-          badge: 'DISCONNECTED',
-          hint: 'Legacy third-party gateways remain disconnected. Payments route through InfinityPay (when configured) or Nexus StunPay.',
-        });
-        items.push({
           id: 'webhook',
           label: 'Nexus Webhook Verification',
           live: Boolean(gwResp.webhookConfigured && gwResp.mainGateway === 'nexus'),
@@ -265,12 +258,13 @@ export function AdminPlatformSettingsPage({
       }
       if (healthResp) {
         const mode = String(healthResp.persistenceMode || 'unknown');
+        const isOk = healthResp.status === 'ok';
         items.push({
           id: 'server_health',
           label: 'Backend Server & Health',
-          live: healthResp.status === 'ok',
-          badge: healthResp.status === 'ok' ? mode.toUpperCase() : 'DOWN',
-          hint: `Packages: ${Number(healthResp.uploadedPackagesCount ?? healthResp.packagesAvailable ?? 0)} APK(s) · Images: ${Number(healthResp.uploadedAssetsCount ?? 0)} file(s).${mode === 'memory' ? ' (Server cache is in-memory on Starter Tier; app records persist in Firestore.)' : ''}`,
+          live: isOk,
+          badge: isOk ? 'LIVE' : 'DOWN',
+          hint: `Packages: ${Number(healthResp.uploadedPackagesCount ?? healthResp.packagesAvailable ?? 0)} APK(s) · Images: ${Number(healthResp.uploadedAssetsCount ?? 0)} file(s) · Mode: ${mode.toUpperCase()}.`,
         });
       }
       if (storageResp) {

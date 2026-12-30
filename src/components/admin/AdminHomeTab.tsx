@@ -619,76 +619,7 @@ export function AdminHomeTab({
           </div>
         </div>
 
-        {/* Big Income Card */}
-        <div className="rounded-2xl bg-gradient-to-br from-[#1C2029] via-[#161B22] to-[#1F1B12] border border-amber-400/30 p-5 sm:p-6 shadow-xl relative overflow-hidden flex flex-col justify-between gap-4">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-amber-400/5 rounded-full blur-3xl pointer-events-none" />
-          <div className="relative flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-amber-400 uppercase tracking-widest flex items-center gap-1.5">
-                <Wallet className="w-4 h-4 shrink-0" />
-                Total Marketplace Revenue ({currency.code})
-              </p>
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-white font-mono-nums mt-1 break-words">
-                {currencyCode === 'TZS'
-                  ? `TZS ${totalIncomeTzsExact.toLocaleString()}`
-                  : formatMoney(totalIncomeUsd, currencyCode)}
-              </h2>
-              <p className="text-xs text-[#9CA3AF] mt-1">
-                {recordedGrossUsd > 0 ? (
-                  <>
-                    Platform net:{' '}
-                    <span className="text-emerald-400 font-mono font-semibold">
-                      {currencyCode === 'TZS'
-                        ? `TZS ${platformFeeTzsExact.toLocaleString()}`
-                        : formatMoney(platformFeeUsd, currencyCode)}
-                    </span>{' '}
-                    · Licenses ({activePaidSellerSubs.length}):{' '}
-                    <span className="text-white font-mono">
-                      {currencyCode === 'TZS'
-                        ? `TZS ${licensesTzsExact.toLocaleString()}`
-                        : formatMoney(effectiveLicensesUsd, currencyCode)}
-                    </span>{' '}
-                    · VIP ({succeededVipPayments.length}):{' '}
-                    <span className="text-white font-mono">
-                      {currencyCode === 'TZS'
-                        ? `TZS ${vipTzsExact.toLocaleString()}`
-                        : formatMoney(effectiveVipUsd, currencyCode)}
-                    </span>{' '}
-                    · Orders ({completedOrders.length}):{' '}
-                    <span className="text-white font-mono">
-                      {currencyCode === 'TZS'
-                        ? `TZS ${ordersTzsExact.toLocaleString()}`
-                        : formatMoney(effectiveOrdersUsd, currencyCode)}
-                    </span>
-                  </>
-                ) : (
-                  <>No confirmed paid licenses, VIP plans, or orders recorded yet.</>
-                )}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 bg-amber-400/10 border border-amber-400/30 px-4 py-2.5 rounded-xl shrink-0">
-              <TrendingUp className="w-5 h-5 text-amber-400 shrink-0" />
-              <div>
-                <p className="text-[10px] text-[#9CA3AF]">Active Currency</p>
-                <p className="text-xs font-bold text-amber-300">
-                  {currency.name} ({currency.symbol})
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="relative pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9CA3AF]">
-            <span>All other gateways disconnected · Exclusive to InfinityPay</span>
-            {onNavigateTab && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('settings')}
-                className="text-amber-300 hover:text-amber-200 font-semibold inline-flex items-center gap-1"
-              >
-                Gateway Settings <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
+
       </div>
 
       {/* User Stats Cards */}
