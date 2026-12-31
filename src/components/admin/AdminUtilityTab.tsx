@@ -20,6 +20,7 @@ import { CURRENCY_MAP, type PlatformSettings } from '../../lib/platformSettings'
 import {
   fetchStorageStatus,
   fetchWebhookDiagnostics,
+  pruneStorageApks,
   type StorageVaultStatus,
   type WebhookDiagnosticsStatus,
 } from '../../lib/api';
@@ -30,6 +31,7 @@ interface AdminUtilityTabProps {
   userCount: number;
   onOpenSettings: () => void;
   onWipeAllData?: () => Promise<{ deletedDocs: number; deletedFiles: number }>;
+  onPruneOlderFirestoreApps?: (keepStorageIds: string[], keepLatestCount: number) => Promise<number>;
 }
 
 export function AdminUtilityTab({
@@ -38,6 +40,7 @@ export function AdminUtilityTab({
   userCount,
   onOpenSettings,
   onWipeAllData,
+  onPruneOlderFirestoreApps,
 }: AdminUtilityTabProps) {
   const currency = CURRENCY_MAP[settings.currencyCode] || CURRENCY_MAP.USD;
   const [storage, setStorage] = useState<StorageVaultStatus | null>(null);
@@ -48,6 +51,11 @@ export function AdminUtilityTab({
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [wiping, setWiping] = useState(false);
   const [wipeNotice, setWipeNotice] = useState('');
+  const [confirmPrune, setConfirmPrune] = useState(false);
+  const [alsoPruneFirestore, setAlsoPruneFirestore] = useState(false);
+  const [pruning, setPruning] = useState(false);
+  const [pruneNotice, setPruneNotice] = useState('');
+  const [pruneError, setPruneError] = useState('');
 
   const loadDiagnostics = useCallback(async () => {
     setLoadingDiag(true);
@@ -168,16 +176,117 @@ export function AdminUtilityTab({
               Tracks APK package storage, verified icons/banners, and Google Cloud Storage readiness.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={loadingDiag}
-            onClick={() => void loadDiagnostics()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white transition-colors disabled:opacity-60"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingDiag ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {storage && storage.apkCount > 3 && !confirmPrune && (
+              <button
+                type="button"
+                disabled={pruning || loadingDiag}
+                onClick={() => {
+                  setPruneNotice('');
+                  setPruneError('');
+                  setConfirmPrune(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs font-semibold text-amber-300 transition-colors disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Keep Latest 3 APKs
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={loadingDiag}
+              onClick={() => void loadDiagnostics()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white transition-colors disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingDiag ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
         </div>
+
+        {pruneNotice && (
+          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-300 font-medium">
+            {pruneNotice}
+          </div>
+        )}
+
+        {pruneError && (
+          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{pruneError}</span>
+          </div>
+        )}
+
+        {confirmPrune && (
+          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-amber-200">
+                  Delete older APK files and keep only the 3 latest added APKs?
+                </p>
+                <p className="text-[11px] text-[#D1D5DB]/80">
+                  Currently {storage?.apkCount ?? 0} APK file(s) ({storage?.apkTotalLabel ?? '0 B'}) stored in server / R2 storage.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={pruning}
+                  onClick={async () => {
+                    setPruning(true);
+                    setPruneError('');
+                    try {
+                      const res = await pruneStorageApks(3);
+                      let deletedListings = 0;
+                      if (alsoPruneFirestore && onPruneOlderFirestoreApps) {
+                        deletedListings = await onPruneOlderFirestoreApps(
+                          res.keptItems.map((k) => k.storageId),
+                          3
+                        );
+                      }
+                      setConfirmPrune(false);
+                      setPruneNotice(
+                        `Deleted ${res.deletedCount} older APK file(s) (${res.freedLabel} freed) and kept ${res.keptCount} latest APK(s)${
+                          deletedListings > 0 ? ` + removed ${deletedListings} older app listing(s)` : ''
+                        }.`
+                      );
+                      await loadDiagnostics();
+                    } catch (err) {
+                      setPruneError(
+                        err instanceof Error ? err.message : 'Failed to prune older APKs.'
+                      );
+                    } finally {
+                      setPruning(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#0D0F13] text-xs font-bold transition-colors disabled:opacity-60"
+                >
+                  {pruning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {pruning ? 'Cleaning…' : 'Confirm Keep Latest 3'}
+                </button>
+                <button
+                  type="button"
+                  disabled={pruning}
+                  onClick={() => setConfirmPrune(false)}
+                  className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#D1D5DB]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+            {onPruneOlderFirestoreApps && appCount > 3 && (
+              <label className="inline-flex items-center gap-2 text-[11px] text-amber-100/90 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={alsoPruneFirestore}
+                  onChange={(e) => setAlsoPruneFirestore(e.target.checked)}
+                  className="rounded border-amber-400/50 bg-[#0D0F13] text-amber-500 focus:ring-amber-400"
+                />
+                <span>Also delete older Firestore app listings (keep only the 3 latest apps out of {appCount})</span>
+              </label>
+            )}
+          </div>
+        )}
 
         {diagError && (
           <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">

@@ -59,6 +59,44 @@ export interface PooledHeadResult {
   contentType: string;
 }
 
+export interface PooledObjectRecord {
+  node: StoragePoolNode;
+  nodeId: string;
+  nodeLabel: string;
+  bucket: string;
+  objectKey: string;
+  storageId: string;
+  sizeBytes: number;
+  sizeLabel: string;
+  lastModifiedMs: number;
+  lastModifiedIso: string;
+}
+
+export interface PrunePoolResult {
+  totalFound: number;
+  kept: Array<{
+    storageId: string;
+    objectKey: string;
+    nodeId: string;
+    nodeLabel: string;
+    sizeBytes: number;
+    sizeLabel: string;
+    lastModifiedIso: string;
+  }>;
+  deleted: Array<{
+    storageId: string;
+    objectKey: string;
+    nodeId: string;
+    nodeLabel: string;
+    sizeBytes: number;
+    sizeLabel: string;
+    lastModifiedIso: string;
+  }>;
+  freedBytes: number;
+  freedLabel: string;
+  errors: string[];
+}
+
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const DEFAULT_NODE_MAX_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB default per free project/bucket
 const STATS_CACHE_TTL_MS = 60_000;
@@ -800,3 +838,173 @@ export async function openPooledObjectStream(
     nodeId: head.node.id,
   };
 }
+
+function decodeBasicXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+async function listNodeObjects(node: StoragePoolNode): Promise<PooledObjectRecord[]> {
+  const items: PooledObjectRecord[] = [];
+  let continuationToken = '';
+  let pages = 0;
+
+  while (pages < 25) {
+    pages += 1;
+    const query: Record<string, string> = { 'list-type': '2' };
+    if (node.prefix) query.prefix = `${node.prefix}/`;
+    if (continuationToken) query['continuation-token'] = continuationToken;
+
+    const { url, headers } = buildSignedRequest({
+      node,
+      method: 'GET',
+      query,
+      payloadHash: EMPTY_SHA256,
+    });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    let resp: Response;
+    try {
+      resp = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!resp.ok) {
+      throw new Error(`Node ${node.label} (${node.bucket}) list failed: HTTP ${resp.status}`);
+    }
+
+    const xml = await resp.text();
+    const contentsMatches = xml.match(/<Contents>[\s\S]*?<\/Contents>/gi) || [];
+    for (const block of contentsMatches) {
+      const key = decodeBasicXmlEntities(extractXmlTag(block, 'Key'));
+      if (!key || key.endsWith('/')) continue;
+      const sizeBytes = Number(extractXmlTag(block, 'Size') || 0);
+      const lastModifiedIso = extractXmlTag(block, 'LastModified');
+      const lastModifiedMs = lastModifiedIso ? Date.parse(lastModifiedIso) || 0 : 0;
+      const storageId = key.split('/').pop() || key;
+      items.push({
+        node,
+        nodeId: node.id,
+        nodeLabel: node.label,
+        bucket: node.bucket,
+        objectKey: key,
+        storageId,
+        sizeBytes: Number.isFinite(sizeBytes) && sizeBytes >= 0 ? sizeBytes : 0,
+        sizeLabel: formatBytes(sizeBytes),
+        lastModifiedMs,
+        lastModifiedIso,
+      });
+    }
+
+    const isTruncated = extractXmlTag(xml, 'IsTruncated').toLowerCase() === 'true';
+    const nextToken = extractXmlTag(xml, 'NextContinuationToken');
+    if (!isTruncated || !nextToken) break;
+    continuationToken = decodeBasicXmlEntities(nextToken);
+  }
+
+  return items;
+}
+
+export async function listPooledObjects(): Promise<PooledObjectRecord[]> {
+  const nodes = loadStoragePoolNodes();
+  if (nodes.length === 0) return [];
+
+  const all: PooledObjectRecord[] = [];
+  const seenKey = new Set<string>();
+  const results = await Promise.allSettled(nodes.map((node) => listNodeObjects(node)));
+  for (const res of results) {
+    if (res.status !== 'fulfilled') continue;
+    for (const item of res.value) {
+      const dedupeKey = `${item.node.endpoint}|${item.bucket}|${item.objectKey}`;
+      if (seenKey.has(dedupeKey)) continue;
+      seenKey.add(dedupeKey);
+      all.push(item);
+    }
+  }
+
+  all.sort((a, b) => b.lastModifiedMs - a.lastModifiedMs);
+  return all;
+}
+
+export async function deletePooledObject(node: StoragePoolNode, objectKey: string): Promise<boolean> {
+  const { url, headers } = buildSignedRequest({
+    node,
+    method: 'DELETE',
+    objectKey,
+    payloadHash: EMPTY_SHA256,
+  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const resp = await fetch(url, { method: 'DELETE', headers, signal: controller.signal });
+    if (resp.ok || resp.status === 204 || resp.status === 404) {
+      cachedStats = null;
+      return true;
+    }
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function pruneStoragePoolKeepLatest(keepLatest = 3): Promise<PrunePoolResult> {
+  const safeKeep = Math.max(0, Math.min(50, Math.floor(keepLatest)));
+  const all = await listPooledObjects();
+  const keptRecords = all.slice(0, safeKeep);
+  const toDelete = all.slice(safeKeep);
+
+  const deleted: PrunePoolResult['deleted'] = [];
+  const errors: string[] = [];
+  let freedBytes = 0;
+
+  for (const item of toDelete) {
+    try {
+      const ok = await deletePooledObject(item.node, item.objectKey);
+      if (ok) {
+        freedBytes += item.sizeBytes;
+        deleted.push({
+          storageId: item.storageId,
+          objectKey: item.objectKey,
+          nodeId: item.nodeId,
+          nodeLabel: item.nodeLabel,
+          sizeBytes: item.sizeBytes,
+          sizeLabel: item.sizeLabel,
+          lastModifiedIso: item.lastModifiedIso,
+        });
+      } else {
+        errors.push(`Failed to delete ${item.storageId} from ${item.nodeLabel}.`);
+      }
+    } catch (err) {
+      errors.push(
+        `Error deleting ${item.storageId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  cachedStats = null;
+
+  return {
+    totalFound: all.length,
+    kept: keptRecords.map((item) => ({
+      storageId: item.storageId,
+      objectKey: item.objectKey,
+      nodeId: item.nodeId,
+      nodeLabel: item.nodeLabel,
+      sizeBytes: item.sizeBytes,
+      sizeLabel: item.sizeLabel,
+      lastModifiedIso: item.lastModifiedIso,
+    })),
+    deleted,
+    freedBytes,
+    freedLabel: formatBytes(freedBytes),
+    errors,
+  };
+}
+

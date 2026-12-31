@@ -54,7 +54,9 @@ import {
   getStoragePoolSummary,
   headPooledObject,
   isStoragePoolConfigured,
+  listPooledObjects,
   openPooledObjectStream,
+  pruneStoragePoolKeepLatest,
   putPooledObjectFromFile,
 } from './server/storagePool.ts';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -5954,7 +5956,7 @@ app.get('/api/payments/webhooks/status', requireAuth, async (req: AuthedRequest,
 });
 
 app.get('/api/storage/status', requireAuth, async (req: AuthedRequest, res: Response) => {
-  if (!isVerifiedAdminRequest(req)) {
+  if (!(await verifyAdminRequestAsync(req))) {
     res.status(403).json({ error: 'Administrator access required.' });
     return;
   }
@@ -7442,6 +7444,110 @@ app.post('/api/admin/system/wipe-storage', requireAuth, async (req: AuthedReques
   publicPlanDocCache.clear();
 
   res.json({ ok: true, deletedFiles });
+});
+
+const pruneApksSchema = z.object({
+  keepLatest: z.number().int().min(0).max(50).default(3),
+});
+
+app.post('/api/admin/storage/prune-apks', requireAuth, async (req: AuthedRequest, res: Response) => {
+  if (!(await verifyAdminRequestAsync(req))) {
+    res.status(403).json({ ok: false, error: 'Administrator access required.' });
+    return;
+  }
+
+  const parsed = pruneApksSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Invalid keepLatest parameter (0-50).' });
+    return;
+  }
+
+  const keepLatest = parsed.data.keepLatest;
+
+  try {
+    const poolConfigured = isStoragePoolConfigured();
+    const poolObjectsBefore = poolConfigured ? await listPooledObjects() : [];
+    const poolKeepCount = Math.min(keepLatest, poolObjectsBefore.length);
+    const localKeepQuota = Math.max(0, keepLatest - poolKeepCount);
+
+    const poolResult = poolConfigured
+      ? await pruneStoragePoolKeepLatest(keepLatest)
+      : {
+          totalFound: 0,
+          kept: [],
+          deleted: [],
+          freedBytes: 0,
+          freedLabel: '0 B',
+          errors: [] as string[],
+        };
+
+    const localEntries: Array<{ name: string; fullPath: string; sizeBytes: number; mtimeMs: number }> = [];
+    if (fs.existsSync(APK_DIR)) {
+      const names = await fs.promises.readdir(APK_DIR);
+      for (const name of names) {
+        if (name.startsWith('.') || name.endsWith('.part')) continue;
+        const fullPath = path.join(APK_DIR, name);
+        const st = await fs.promises.stat(fullPath).catch(() => null);
+        if (st && st.isFile()) {
+          localEntries.push({ name, fullPath, sizeBytes: st.size, mtimeMs: st.mtimeMs });
+        }
+      }
+    }
+    localEntries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    const localKept = localEntries.slice(0, localKeepQuota);
+    const localToDelete = localEntries.slice(localKeepQuota);
+    let localDeletedCount = 0;
+    let localFreedBytes = 0;
+    const localErrors: string[] = [];
+
+    for (const f of localToDelete) {
+      try {
+        await fs.promises.unlink(f.fullPath);
+        localDeletedCount += 1;
+        localFreedBytes += f.sizeBytes;
+      } catch (err) {
+        localErrors.push(
+          `Local delete failed (${f.name}): ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
+    const combinedKept = [
+      ...poolResult.kept.map((k) => ({
+        storageId: k.storageId,
+        location: `${k.nodeLabel} (${k.nodeId})`,
+        sizeBytes: k.sizeBytes,
+        sizeLabel: k.sizeLabel,
+        modifiedAt: k.lastModifiedIso,
+      })),
+      ...localKept.map((k) => ({
+        storageId: k.name,
+        location: 'Local Server Disk',
+        sizeBytes: k.sizeBytes,
+        sizeLabel: formatBytes(k.sizeBytes),
+        modifiedAt: new Date(k.mtimeMs).toISOString(),
+      })),
+    ];
+
+    const totalDeletedCount = poolResult.deleted.length + localDeletedCount;
+    const totalFreedBytes = poolResult.freedBytes + localFreedBytes;
+
+    res.json({
+      ok: true,
+      keepLatest,
+      totalBefore: poolResult.totalFound + localEntries.length,
+      keptCount: combinedKept.length,
+      deletedCount: totalDeletedCount,
+      freedBytes: totalFreedBytes,
+      freedLabel: formatBytes(totalFreedBytes),
+      keptItems: combinedKept,
+      errors: [...poolResult.errors, ...localErrors],
+    });
+  } catch (err) {
+    console.error('[admin/storage/prune-apks] error:', err);
+    res.status(500).json({ ok: false, error: 'Failed to prune older APK files.' });
+  }
 });
 
 // ==================== ADMIN AI SECURITY SCANNER & OPERATIONS OVERSEER ====================

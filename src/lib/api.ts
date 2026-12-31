@@ -1187,6 +1187,40 @@ export async function fetchStorageStatus(): Promise<StorageVaultStatus> {
   return data as StorageVaultStatus;
 }
 
+export interface PruneStorageApksResponse {
+  ok: boolean;
+  keepLatest: number;
+  totalBefore: number;
+  keptCount: number;
+  deletedCount: number;
+  freedBytes: number;
+  freedLabel: string;
+  keptItems: Array<{
+    storageId: string;
+    location: string;
+    sizeBytes: number;
+    sizeLabel: string;
+    modifiedAt: string;
+  }>;
+  errors: string[];
+}
+
+export async function pruneStorageApks(keepLatest = 3): Promise<PruneStorageApksResponse> {
+  const headers = await authHeaders();
+  const res = await fetch('/api/admin/storage/prune-apks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ keepLatest }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<PruneStorageApksResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Could not prune older APK files.');
+  }
+  return data as PruneStorageApksResponse;
+}
+
 export async function sendNotificationEmail(params: {
   recipientEmail: string;
   subject: string;

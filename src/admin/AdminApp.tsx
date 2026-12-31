@@ -592,6 +592,49 @@ export default function AdminApp() {
     }
   };
 
+  const handlePruneOlderFirestoreApps = async (
+    keepStorageIds: string[],
+    keepLatestCount = 3
+  ): Promise<number> => {
+    if (!userProfile) return 0;
+    const toMs = (val: unknown): number => {
+      if (!val) return 0;
+      if (typeof val === 'number') return val;
+      if (val instanceof Date) return val.getTime();
+      if (typeof val === 'object' && val !== null && 'toMillis' in val) {
+        return Number((val as { toMillis: () => number }).toMillis()) || 0;
+      }
+      if (typeof val === 'string') return Date.parse(val) || 0;
+      return 0;
+    };
+    const keepSet = new Set(keepStorageIds.filter(Boolean));
+    const sorted = [...allApps].sort(
+      (a, b) =>
+        (toMs(b.updatedAt) || toMs(b.createdAt)) - (toMs(a.updatedAt) || toMs(a.createdAt))
+    );
+    const matchedIds = new Set<string>();
+    for (const app of sorted) {
+      if (app.apkStorageId && keepSet.has(app.apkStorageId)) {
+        matchedIds.add(app.id);
+      }
+    }
+    const keptIds = new Set<string>(matchedIds);
+    for (const app of sorted) {
+      if (keptIds.size >= keepLatestCount) break;
+      keptIds.add(app.id);
+    }
+    const toDelete = sorted.filter((app) => !keptIds.has(app.id));
+    let deletedCount = 0;
+    for (const app of toDelete) {
+      await adminDeleteApp(userProfile, app);
+      deletedCount += 1;
+    }
+    if (deletedCount > 0) {
+      await loadAdminData(true);
+    }
+    return deletedCount;
+  };
+
   return (
     <ErrorBoundary>
       <VortexSplashScreen
@@ -1291,6 +1334,7 @@ export default function AdminApp() {
                   userCount={users.length}
                   onOpenSettings={openPlatformSettingsPage}
                   onWipeAllData={handleWipeAllData}
+                  onPruneOlderFirestoreApps={handlePruneOlderFirestoreApps}
                 />
               )}
               {currentTab === 'payouts' && (
