@@ -9,9 +9,12 @@ import {
   CheckCircle2,
   BellRing,
   Loader2,
+  Globe,
+  Save,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { readCachedPlatformSettings, savePlatformSettings } from '../../lib/platformSettings';
 import {
   fetchEmailProviderStatus,
   fetchPaymentGatewaysStatus,
@@ -46,6 +49,8 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [checks, setChecks] = useState<DiagnosticCheckItem[]>([]);
+  const [globalAppUrlInput, setGlobalAppUrlInput] = useState('');
+  const [savingAppUrl, setSavingAppUrl] = useState(false);
 
   const runLiveDiagnostics = useCallback(async () => {
     setCheckingHealth(true);
@@ -332,6 +337,51 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
           >
             {backingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <HardDrive className="w-4 h-4" />}
             <span>{backingUp ? 'Exporting...' : 'Export Database Backup'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Global App Preview Link Setup Section */}
+      <div className="p-6 rounded-2xl bg-[#13161D] border border-white/10 space-y-4">
+        <div className="flex items-center gap-2.5 border-b border-white/10 pb-3">
+          <Globe className="w-5 h-5 text-cyan-400" />
+          <h3 className="font-display text-sm font-semibold text-white">Global App Preview Link Setup</h3>
+        </div>
+        <p className="text-xs text-[#9CA3AF] leading-relaxed">
+          Weka link ya jumla ya app yako (mfano <span className="font-mono text-cyan-300">https://app.com/movie</span>) ili itumike kwenye mifumo na preview za sokoni.
+        </p>
+        <div className="flex flex-col sm:flex-row items-center gap-3">
+          <input
+            type="url"
+            value={globalAppUrlInput}
+            onChange={(e) => setGlobalAppUrlInput(e.target.value)}
+            placeholder="https://yourdomain.com/movie/..."
+            className="w-full flex-1 px-4 py-2.5 bg-[#0D0F13] border border-white/10 focus:border-cyan-400 rounded-xl text-xs text-white outline-none"
+          />
+          <button
+            type="button"
+            disabled={savingAppUrl}
+            onClick={async () => {
+              setSavingAppUrl(true);
+              setError('');
+              setNotice('');
+              try {
+                const settings = readCachedPlatformSettings();
+                settings.customAppBaseUrl = globalAppUrlInput.trim();
+                await savePlatformSettings(settings);
+                setNotice('Global App Link imehifadhiwa kikamilifu!');
+                window.setTimeout(() => setNotice(''), 3500);
+                onRefresh();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Imeshindwa kuhifadhi link.');
+              } finally {
+                setSavingAppUrl(false);
+              }
+            }}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-[#0D0F13] text-xs font-bold transition-colors disabled:opacity-60 shadow-lg shrink-0"
+          >
+            {savingAppUrl ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>Hifadhi App Link</span>
           </button>
         </div>
       </div>

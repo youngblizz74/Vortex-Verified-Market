@@ -342,7 +342,7 @@ export default function App() {
     };
 
     pingServer();
-    const intervalId = window.setInterval(pingServer, 60 * 1000);
+    const intervalId = window.setInterval(pingServer, 60 * 1000); // Ping every 1 min to keep Render server awake
     document.addEventListener('visibilitychange', pingServer);
     return () => {
       window.clearInterval(intervalId);

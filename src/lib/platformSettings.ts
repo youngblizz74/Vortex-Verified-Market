@@ -48,6 +48,7 @@ export interface PlatformSettings {
   autoEndExpiredSubscriptions: boolean;
   supportEmail: string;
   announcementBanner: string;
+  customAppBaseUrl: string;
 }
 
 export const DEFAULT_SUPPORT_EMAIL = 'vortexsupport@gmail.com';
@@ -65,6 +66,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   autoEndExpiredSubscriptions: false,
   supportEmail: DEFAULT_SUPPORT_EMAIL,
   announcementBanner: '',
+  customAppBaseUrl: '',
 };
 
 const STORAGE_KEY = 'vortex_platform_settings_v1';
@@ -98,6 +100,7 @@ export function normalizePlatformSettings(raw: Partial<PlatformSettings> | null 
         ? raw.supportEmail.trim().slice(0, 120)
         : DEFAULT_SUPPORT_EMAIL,
     announcementBanner: typeof raw.announcementBanner === 'string' ? raw.announcementBanner.slice(0, 240) : '',
+    customAppBaseUrl: typeof raw.customAppBaseUrl === 'string' ? raw.customAppBaseUrl.trim().slice(0, 255) : '',
   };
 }
 
