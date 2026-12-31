@@ -344,7 +344,7 @@ export default function App() {
     };
 
     pingServer();
-    const intervalId = window.setInterval(pingServer, 3 * 60 * 1000);
+    const intervalId = window.setInterval(pingServer, 60 * 1000);
     document.addEventListener('visibilitychange', pingServer);
     return () => {
       window.clearInterval(intervalId);
