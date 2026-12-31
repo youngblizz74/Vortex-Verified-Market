@@ -156,10 +156,7 @@ function isValidBucketName(bucket: string): boolean {
 
 function isValidAccessKeyId(endpoint: string, accessKeyId: string): boolean {
   if (!accessKeyId || /\s/.test(accessKeyId) || accessKeyId.includes('#')) return false;
-  if (endpoint.includes('.r2.cloudflarestorage.com')) {
-    return /^[a-fA-F0-9]{32}$/.test(accessKeyId);
-  }
-  return accessKeyId.length >= 16 && accessKeyId.length <= 128;
+  return accessKeyId.length >= 8 && accessKeyId.length <= 128;
 }
 
 function isValidSecretAccessKey(secretAccessKey: string): boolean {
