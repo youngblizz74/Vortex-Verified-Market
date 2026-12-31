@@ -5,17 +5,16 @@ import {
   useAnimationControls,
   useMotionValue,
   useReducedMotion,
+  useSpring,
 } from 'framer-motion';
-import { Send, RotateCcw, X, Bot } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import type { AppEntry } from '../types/marketplace';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { formatAppDisplayPrice, getAppPricing } from '../lib/rewards';
 
-interface BlizzMessage {
-  id: string;
+interface BlizzHistoryItem {
   role: 'user' | 'model';
   text: string;
-  isError?: boolean;
 }
 
 interface BlizzBotWidgetProps {
@@ -25,10 +24,12 @@ interface BlizzBotWidgetProps {
   hidden?: boolean;
 }
 
-const BOT_IMAGE_SRC = '/assets/aistudio/a43ac0b9b7da2a00f2fe4c7107fea61f_a6d171b0.jpg';
-const BOT_SIZE = 62;
+const BOT_IMAGE_SRC = '/assets/aistudio/blizz_bot_freebody.png';
+const BOT_WIDTH = 62;
+const BOT_HEIGHT = 100;
 const EDGE_PAD = 10;
 const BUBBLE_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
+const BUBBLE_SPRING = { stiffness: 320, damping: 28, mass: 0.65 };
 
 function clamp(val: number, min: number, max: number): number {
   if (max < min) return min;
@@ -65,8 +66,8 @@ function computeBounds(metrics: ReturnType<typeof getViewportMetrics>) {
   const effectiveBottomLimit = metrics.keyboardOpen
     ? metrics.vvHeight
     : metrics.layoutHeight;
-  const maxX = Math.max(EDGE_PAD, metrics.layoutWidth - BOT_SIZE - EDGE_PAD);
-  const maxY = Math.max(EDGE_PAD, effectiveBottomLimit - BOT_SIZE - EDGE_PAD);
+  const maxX = Math.max(EDGE_PAD, metrics.layoutWidth - BOT_WIDTH - EDGE_PAD);
+  const maxY = Math.max(EDGE_PAD, effectiveBottomLimit - BOT_HEIGHT - EDGE_PAD);
   return {
     minX: EDGE_PAD,
     maxX,
@@ -78,65 +79,41 @@ function computeBounds(metrics: ReturnType<typeof getViewportMetrics>) {
   };
 }
 
-function BotRobotAvatar({
-  size = 62,
+function FreeBodyRobotVisual({
   isThinking = false,
   isResponding = false,
-  isDragging = false,
-  reducedMotion = false,
 }: {
-  size?: number;
   isThinking?: boolean;
   isResponding?: boolean;
-  isDragging?: boolean;
-  reducedMotion?: boolean;
 }) {
   const [imgError, setImgError] = useState(false);
 
-  return (
-    <div
-      style={{ width: size, height: size }}
-      className="relative rounded-full overflow-hidden bg-gradient-to-b from-[#F8FAFC] to-[#E2E8F0] ring-2 ring-sky-400/75 shadow-[0_12px_30px_rgba(0,0,0,0.55),0_0_22px_rgba(56,189,248,0.45)] select-none"
-    >
-      {!imgError ? (
-        <img
-          src={BOT_IMAGE_SRC}
-          alt="Blizz Bot"
-          referrerPolicy="no-referrer"
-          draggable={false}
-          onError={() => setImgError(true)}
-          className="w-full h-full object-cover object-[50%_46%] scale-[1.32] pointer-events-none select-none"
-        />
-      ) : (
-        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-sky-500 to-blue-700 text-white">
-          <Bot className="w-7 h-7" />
-        </div>
-      )}
+  if (imgError) {
+    return (
+      <div className="w-14 h-14 rounded-full flex items-center justify-center bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-[0_10px_24px_rgba(14,165,233,0.45)]">
+        <Bot className="w-7 h-7" />
+      </div>
+    );
+  }
 
-      {/* Subtle glass sheen sweep */}
-      {!reducedMotion && (
-        <motion.span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/30 to-transparent"
-          animate={
-            isThinking
-              ? { opacity: [0.15, 0.55, 0.15], rotate: [0, 180, 360] }
-              : isResponding
-                ? { opacity: [0.2, 0.45, 0.2] }
-                : isDragging
-                  ? { opacity: 0.35 }
-                  : { x: ['-120%', '140%'] }
-          }
-          transition={
-            isThinking
-              ? { duration: 1.4, repeat: Infinity, ease: 'linear' }
-              : isResponding
-                ? { duration: 0.9, repeat: Infinity, ease: 'easeInOut' }
-                : { duration: 3.4, repeat: Infinity, repeatDelay: 2.2, ease: 'easeInOut' }
-          }
-        />
-      )}
-    </div>
+  return (
+    <img
+      src={BOT_IMAGE_SRC}
+      alt="Blizz Bot"
+      referrerPolicy="no-referrer"
+      draggable={false}
+      onError={() => setImgError(true)}
+      style={{
+        width: BOT_WIDTH,
+        height: BOT_HEIGHT,
+        filter: isThinking
+          ? 'drop-shadow(0 12px 18px rgba(0,0,0,0.68)) drop-shadow(0 0 18px rgba(56,189,248,0.65))'
+          : isResponding
+            ? 'drop-shadow(0 12px 18px rgba(0,0,0,0.65)) drop-shadow(0 0 14px rgba(14,165,233,0.5))'
+            : 'drop-shadow(0 12px 18px rgba(0,0,0,0.65)) drop-shadow(0 0 10px rgba(56,189,248,0.28))',
+      }}
+      className="object-contain pointer-events-none select-none transition-[filter] duration-200"
+    />
   );
 }
 
@@ -150,41 +127,65 @@ export function BlizzBotWidget({
   const { currency, currencyInfo, formatPrice } = usePreferences();
 
   const [bubbleOpen, setBubbleOpen] = useState(false);
-  const [messages, setMessages] = useState<BlizzMessage[]>([]);
+  const [history, setHistory] = useState<BlizzHistoryItem[]>([]);
   const [draft, setDraft] = useState('');
+  const [activeSentPrompt, setActiveSentPrompt] = useState<string | null>(null);
+  const [aiReply, setAiReply] = useState<string | null>(null);
+  const [aiError, setAiError] = useState(false);
   const [sending, setSending] = useState(false);
   const [awaitingFirstToken, setAwaitingFirstToken] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [reactionBadge, setReactionBadge] = useState<string | null>(null);
   const [viewport, setViewport] = useState(getViewportMetrics);
+  const [isBotOnLeft, setIsBotOnLeft] = useState(false);
 
   const initialMetrics = useMemo(() => getViewportMetrics(), []);
-  const initX = Math.max(EDGE_PAD, initialMetrics.layoutWidth - BOT_SIZE - 18);
-  const initY = Math.max(EDGE_PAD, initialMetrics.layoutHeight - BOT_SIZE - 90);
+  const initX = Math.max(EDGE_PAD, initialMetrics.layoutWidth - BOT_WIDTH - 16);
+  const initY = Math.max(EDGE_PAD, initialMetrics.layoutHeight - BOT_HEIGHT - 86);
   const mvX = useMotionValue(initX);
   const mvY = useMotionValue(initY);
   const mvTilt = useMotionValue(0);
 
-  const initBubbleWidth = Math.min(344, Math.max(240, initialMetrics.layoutWidth - 24));
-  const bubbleLeft = useMotionValue(
+  const initBubbleWidth = Math.min(256, Math.max(196, initialMetrics.layoutWidth - 32));
+  const rawBubbleLeft = useMotionValue(
     clamp(
-      initX + BOT_SIZE / 2 - initBubbleWidth / 2,
+      initX + BOT_WIDTH - initBubbleWidth,
       12,
       Math.max(12, initialMetrics.layoutWidth - initBubbleWidth - 12)
     )
   );
-  const initFlipBelow = initY < 210;
-  const bubbleAnchorY = useMotionValue(
-    initFlipBelow ? initY + BOT_SIZE + 12 : initY - 12
+  const initFlipBelow = initY < 240;
+  const rawBubbleAnchorY = useMotionValue(
+    initFlipBelow ? initY + BOT_HEIGHT + 12 : initY - 12
   );
   const bubbleShiftY = useMotionValue(initFlipBelow ? '0%' : '-100%');
 
-  const bounceControls = useAnimationControls();
+  const smoothBubbleLeft = useSpring(rawBubbleLeft, BUBBLE_SPRING);
+  const smoothBubbleAnchorY = useSpring(rawBubbleAnchorY, BUBBLE_SPRING);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const bounceControls = useAnimationControls();
+  const danceControls = useAnimationControls();
+
+  const hiddenInputRef = useRef<HTMLTextAreaElement>(null);
+  const userScrollRef = useRef<HTMLDivElement>(null);
+  const aiScrollRef = useRef<HTMLDivElement>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
   const rafPhysicsRef = useRef<number | null>(null);
   const lastBouncePulseRef = useRef<number>(0);
+  const lastInteractionRef = useRef<number>(Date.now());
+  const clickBurstRef = useRef<{ count: number; lastAt: number; singleTimer: number | null }>({
+    count: 0,
+    lastAt: 0,
+    singleTimer: null,
+  });
+  const reactionClearTimerRef = useRef<number | null>(null);
+  const bubbleOpenRef = useRef(bubbleOpen);
+  bubbleOpenRef.current = bubbleOpen;
+  const isDraggingRef = useRef(isDragging);
+  isDraggingRef.current = isDragging;
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
 
   const dragStateRef = useRef<{
     pointerId: number;
@@ -199,6 +200,17 @@ export function BlizzBotWidget({
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
 
+  const showReaction = useCallback((label: string, durationMs = 1150) => {
+    if (reactionClearTimerRef.current !== null) {
+      window.clearTimeout(reactionClearTimerRef.current);
+    }
+    setReactionBadge(label);
+    reactionClearTimerRef.current = window.setTimeout(() => {
+      reactionClearTimerRef.current = null;
+      setReactionBadge(null);
+    }, durationMs);
+  }, []);
+
   const triggerEdgeBounce = useCallback(
     (edge: 'left' | 'right' | 'top' | 'bottom', speed = 6) => {
       if (prefersReducedMotion) return;
@@ -209,24 +221,24 @@ export function BlizzBotWidget({
       const intensity = clamp(speed / 16, 0.25, 1);
       const sx =
         edge === 'left' || edge === 'right'
-          ? 1 - 0.24 * intensity
-          : 1 + 0.18 * intensity;
+          ? 1 - 0.26 * intensity
+          : 1 + 0.2 * intensity;
       const sy =
         edge === 'top' || edge === 'bottom'
           ? 1 - 0.24 * intensity
-          : 1 + 0.18 * intensity;
+          : 1 + 0.2 * intensity;
       const kickRotate =
         edge === 'left'
-          ? 14 * intensity
+          ? 16 * intensity
           : edge === 'right'
-            ? -14 * intensity
+            ? -16 * intensity
             : edge === 'top'
-              ? 8 * intensity
-              : -8 * intensity;
+              ? 10 * intensity
+              : -10 * intensity;
 
       void bounceControls.start({
-        scaleX: [1, sx, 1.08, 0.96, 1],
-        scaleY: [1, sy, 0.94, 1.05, 1],
+        scaleX: [1, sx, 1.1, 0.95, 1],
+        scaleY: [1, sy, 0.92, 1.06, 1],
         rotate: [0, kickRotate, -kickRotate * 0.45, 0],
         transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
       });
@@ -242,10 +254,10 @@ export function BlizzBotWidget({
   }, []);
 
   const launchPhysics = useCallback(
-    (initialVx: number, initialVy: number) => {
+    (initialVx: number, initialVy: number, frictionBase = 0.956) => {
       stopPhysics();
-      let vx = clamp(initialVx, -34, 34);
-      let vy = clamp(initialVy, -34, 34);
+      let vx = clamp(initialVx, -36, 36);
+      let vy = clamp(initialVy, -36, 36);
       let lastTime = performance.now();
 
       const step = (now: number) => {
@@ -256,11 +268,11 @@ export function BlizzBotWidget({
         let nx = mvX.get() + vx * dtNorm;
         let ny = mvY.get() + vy * dtNorm;
 
-        const friction = Math.pow(0.955, dtNorm);
+        const friction = Math.pow(frictionBase, dtNorm);
         vx *= friction;
         vy *= friction;
 
-        const restitution = 0.76;
+        const restitution = 0.78;
 
         if (nx <= bounds.minX) {
           nx = bounds.minX;
@@ -292,7 +304,7 @@ export function BlizzBotWidget({
 
         mvX.set(nx);
         mvY.set(ny);
-        mvTilt.set(clamp(vx * 1.15, -18, 18));
+        mvTilt.set(clamp(vx * 1.25, -22, 22));
 
         if (Math.hypot(vx, vy) > 0.25) {
           rafPhysicsRef.current = window.requestAnimationFrame(step);
@@ -307,25 +319,80 @@ export function BlizzBotWidget({
     [mvTilt, mvX, mvY, stopPhysics, triggerEdgeBounce]
   );
 
+  const triggerMultiClickReaction = useCallback(
+    (tapCount: number) => {
+      if (prefersReducedMotion) return;
+
+      if (tapCount === 2) {
+        showReaction('Hehe! ✨');
+        void danceControls.start({
+          rotate: [0, 360],
+          y: [0, -26, 0],
+          scaleX: [1, 1.15, 0.9, 1.05, 1],
+          scaleY: [1, 0.88, 1.16, 0.96, 1],
+          transition: { duration: 0.65, ease: [0.22, 1, 0.36, 1] },
+        });
+      } else if (tapCount === 3) {
+        showReaction('Wheee! 🤸');
+        void danceControls.start({
+          rotate: [0, -22, -380, -360],
+          x: [0, -14, 14, -8, 8, 0],
+          y: [0, -36, -10, -20, 0],
+          scale: [1, 1.18, 0.94, 1.1, 1],
+          transition: { duration: 0.85, ease: [0.16, 1, 0.3, 1] },
+        });
+      } else if (tapCount === 4) {
+        showReaction('Haha acha! 😆');
+        void danceControls.start({
+          rotate: [0, -26, 26, -24, 24, -14, 14, 0],
+          x: [0, -12, 12, -9, 9, -4, 4, 0],
+          y: [0, -16, -2, -14, 0, -8, 0],
+          scaleX: [1, 1.2, 0.86, 1.14, 0.92, 1],
+          scaleY: [1, 0.85, 1.18, 0.9, 1.08, 1],
+          transition: { duration: 0.85, ease: 'easeInOut' },
+        });
+      } else {
+        showReaction('Zooooom! 🚀', 1350);
+        const dirX = Math.random() > 0.5 ? 1 : -1;
+        const dirY = Math.random() > 0.5 ? 1 : -1;
+        launchPhysics(dirX * (15 + Math.random() * 10), dirY * (14 + Math.random() * 9), 0.972);
+        void danceControls.start({
+          rotate: [0, dirX * 720],
+          scale: [1, 1.22, 0.92, 1.1, 1],
+          transition: { duration: 1.05, ease: [0.22, 1, 0.36, 1] },
+        });
+      }
+    },
+    [danceControls, launchPhysics, prefersReducedMotion, showReaction]
+  );
+
   const syncBubbleAnchors = useCallback(
     (bx: number, by: number, metrics = viewportRef.current) => {
-      const bw = Math.min(344, Math.max(240, metrics.layoutWidth - 24));
+      const bw = Math.min(256, Math.max(196, metrics.layoutWidth - 32));
+      const botCenterX = bx + BOT_WIDTH / 2;
+      const onLeft = botCenterX < metrics.layoutWidth / 2;
+      setIsBotOnLeft((prev) => (prev === onLeft ? prev : onLeft));
+
+      const preferredLeft = onLeft ? bx : bx + BOT_WIDTH - bw;
       const nextLeft = clamp(
-        bx + BOT_SIZE / 2 - bw / 2,
+        preferredLeft,
         12,
         Math.max(12, metrics.layoutWidth - bw - 12)
       );
-      bubbleLeft.set(nextLeft);
-      const shouldFlipBelow = by < 210;
+      rawBubbleLeft.set(nextLeft);
+
+      const spaceAbove = by - EDGE_PAD;
+      const spaceBelow = metrics.vvHeight - (by + BOT_HEIGHT) - EDGE_PAD;
+      const shouldFlipBelow = spaceAbove < 210 && spaceBelow > spaceAbove;
       if (shouldFlipBelow) {
-        bubbleAnchorY.set(by + BOT_SIZE + 12);
+        rawBubbleAnchorY.set(by + BOT_HEIGHT + 12);
         bubbleShiftY.set('0%');
       } else {
-        bubbleAnchorY.set(by - 12);
+        rawBubbleAnchorY.set(by - 12);
         bubbleShiftY.set('-100%');
       }
     },
-    [bubbleAnchorY, bubbleLeft, bubbleShiftY]
+    [bubbleShiftY, rawBubbleAnchorY, rawBubbleLeft]
   );
 
   useEffect(() => {
@@ -367,7 +434,7 @@ export function BlizzBotWidget({
     };
   }, [mvX, mvY, syncBubbleAnchors]);
 
-  const bubbleWidth = Math.min(344, Math.max(240, viewport.layoutWidth - 24));
+  const bubbleMaxWidth = Math.min(256, Math.max(196, viewport.layoutWidth - 32));
 
   useEffect(() => {
     syncBubbleAnchors(mvX.get(), mvY.get(), viewportRef.current);
@@ -383,58 +450,310 @@ export function BlizzBotWidget({
     };
   }, [mvX, mvY, syncBubbleAnchors]);
 
+  // Autonomous Choreography & Self-Play Engine when user hasn't clicked for a while
   useEffect(() => {
-    if (bubbleOpen) {
-      const t = window.setTimeout(() => {
-        inputRef.current?.focus();
-      }, 180);
-      return () => window.clearTimeout(t);
-    }
+    if (prefersReducedMotion || hidden) return;
+
+    const performAutonomousMove = () => {
+      if (bubbleOpenRef.current || isDraggingRef.current || sendingRef.current) return;
+      if (document.visibilityState === 'hidden') return;
+      const idleMs = Date.now() - lastInteractionRef.current;
+      if (idleMs < 4800) return;
+
+      const movePick = Math.floor(Math.random() * 8);
+      if (movePick === 0) {
+        void danceControls.start({
+          y: [0, -22, 0, -14, 0],
+          scaleX: [1, 0.92, 1.14, 0.94, 1.08, 1],
+          scaleY: [1, 1.1, 0.86, 1.08, 0.92, 1],
+          rotate: [0, -6, 6, -3, 0],
+          transition: { duration: 1.05, ease: [0.22, 1, 0.36, 1] },
+        });
+      } else if (movePick === 1) {
+        void danceControls.start({
+          rotate: [0, 360],
+          y: [0, -18, 0],
+          scale: [1, 1.1, 1],
+          transition: { duration: 0.78, ease: [0.16, 1, 0.3, 1] },
+        });
+      } else if (movePick === 2) {
+        void danceControls.start({
+          rotate: [0, -18, -14, 18, 14, 0],
+          x: [0, -10, -8, 10, 8, 0],
+          y: [0, -5, -8, -4, 0],
+          transition: { duration: 1.6, ease: 'easeInOut' },
+        });
+      } else if (movePick === 3) {
+        void danceControls.start({
+          x: [0, -9, 9, -9, 9, -5, 5, 0],
+          rotate: [0, -12, 12, -12, 12, -6, 6, 0],
+          y: [0, -6, 0, -6, 0, -4, 0],
+          transition: { duration: 1.25, ease: 'easeInOut' },
+        });
+      } else if (movePick === 4) {
+        const bounds = computeBounds(viewportRef.current);
+        const curX = mvX.get();
+        const curY = mvY.get();
+        const goLeft = curX > bounds.layoutWidth * 0.5 ? -1 : 1;
+        const goUp = curY > bounds.layoutHeight * 0.5 ? -1 : 1;
+        launchPhysics(goLeft * (5.5 + Math.random() * 5), goUp * (3 + Math.random() * 4), 0.968);
+        void danceControls.start({
+          y: [0, -10, 0, -8, 0],
+          transition: { duration: 1.0, ease: 'easeInOut' },
+        });
+      } else if (movePick === 5) {
+        void danceControls.start({
+          x: [0, 14, -14, 10, -10, 0],
+          rotate: [0, 10, -10, 7, -7, 0],
+          scaleY: [1, 0.93, 1.06, 0.95, 1],
+          transition: { duration: 1.35, ease: 'easeInOut' },
+        });
+      } else if (movePick === 6) {
+        void danceControls.start({
+          scaleX: [1, 1.18, 0.88, 1.12, 0.94, 1],
+          scaleY: [1, 0.84, 1.16, 0.9, 1.06, 1],
+          y: [0, 4, -16, 2, -8, 0],
+          transition: { duration: 0.9, ease: [0.22, 1, 0.36, 1] },
+        });
+      } else {
+        void danceControls.start({
+          rotate: [0, -360],
+          y: [0, -22, 0],
+          transition: { duration: 0.8, ease: [0.22, 1, 0.36, 1] },
+        });
+      }
+    };
+
+    const interval = window.setInterval(performAutonomousMove, 3600);
+    return () => window.clearInterval(interval);
+  }, [danceControls, hidden, launchPhysics, mvX, mvY, prefersReducedMotion]);
+
+  const sendMessage = useCallback(
+    async (textToSend: string) => {
+      const clean = textToSend.trim();
+      if (!clean || sendingRef.current) return;
+      lastInteractionRef.current = Date.now();
+
+      activeRequestRef.current?.abort();
+      const controller = new AbortController();
+      activeRequestRef.current = controller;
+
+      const historyPayload = history.slice(-8);
+
+      setActiveSentPrompt(clean);
+      setDraft('');
+      setAiReply(null);
+      setAiError(false);
+      setSending(true);
+      setAwaitingFirstToken(true);
+
+      let accumulated = '';
+      let started = false;
+
+      const appendBotText = (chunk: string) => {
+        if (!chunk) return;
+        accumulated += chunk;
+        if (!started) {
+          started = true;
+          setAwaitingFirstToken(false);
+          if (!prefersReducedMotion) {
+            void bounceControls.start({
+              y: [0, -9, 0],
+              scale: [1, 1.09, 1],
+              transition: { duration: 0.32, ease: BUBBLE_EASE },
+            });
+          }
+        }
+        setAiReply(accumulated);
+      };
+
+      try {
+        const res = await fetch('/api/blizz/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream, application/json',
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            message: clean,
+            history: historyPayload,
+            currentView,
+            userName,
+            catalogSummary: apps
+              .slice(0, 10)
+              .map((a) => {
+                const pricing = getAppPricing(a);
+                const priceLabel =
+                  pricing.type === 'paid'
+                    ? formatAppDisplayPrice(a, currency, formatPrice, { overrideUsd: pricing.priceUsd })
+                    : pricing.type === 'token'
+                      ? `${pricing.tokenPrice} VTX Tokens`
+                      : 'Free';
+                return `- ${a.title} (${a.category}, ${priceLabel})`;
+              })
+              .join('\n'),
+            currencyCode: currency,
+            currencySymbol: currencyInfo.symbol,
+            currencyName: currencyInfo.name,
+            currencyRateFromUsd: currencyInfo.rateFromUsd,
+            stream: true,
+          }),
+        });
+
+        const contentType = res.headers.get('content-type') || '';
+
+        if (res.ok && contentType.includes('text/event-stream') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+
+            const events = buffer.split('\n\n');
+            buffer = events.pop() || '';
+
+            for (const rawEvent of events) {
+              const line = rawEvent
+                .split('\n')
+                .find((l) => l.startsWith('data:'));
+              if (!line) continue;
+              const jsonText = line.slice(5).trim();
+              if (!jsonText) continue;
+              let payload: { delta?: string; done?: boolean; error?: string };
+              try {
+                payload = JSON.parse(jsonText) as { delta?: string; done?: boolean; error?: string };
+              } catch {
+                continue;
+              }
+              if (payload.error) {
+                throw new Error(payload.error);
+              }
+              if (payload.delta) {
+                appendBotText(payload.delta);
+              }
+            }
+          }
+
+          if (!started) {
+            throw new Error('Blizz hakutoa jibu. Tafadhali jaribu tena.');
+          }
+        } else {
+          const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
+          if (!res.ok || !data.reply) {
+            throw new Error(data.error || 'Imeshindwa kupata jibu kutoka kwa Blizz.');
+          }
+          appendBotText(data.reply);
+        }
+
+        if (accumulated) {
+          setHistory((prev) => [
+            ...prev.slice(-6),
+            { role: 'user', text: clean },
+            { role: 'model', text: accumulated },
+          ]);
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        const errText =
+          err instanceof Error ? err.message : 'Kuna hitilafu kidogo. Tafadhali jaribu tena.';
+        setAwaitingFirstToken(false);
+        setAiError(true);
+        setAiReply(errText);
+      } finally {
+        setAwaitingFirstToken(false);
+        setSending(false);
+        // Reset user bubble to empty state after reply so user can immediately type a new message
+        setActiveSentPrompt(null);
+        if (activeRequestRef.current === controller) {
+          activeRequestRef.current = null;
+        }
+        window.setTimeout(() => {
+          hiddenInputRef.current?.focus({ preventScroll: true });
+        }, 60);
+      }
+    },
+    [apps, bounceControls, currency, currencyInfo.name, currencyInfo.rateFromUsd, currencyInfo.symbol, currentView, formatPrice, history, prefersReducedMotion, userName]
+  );
+
+  // Desktop: allow typing anywhere immediately when bubbles are open without clicking the bubble first
+  useEffect(() => {
+    if (!bubbleOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBubbleOpen(false);
+        return;
+      }
+      if (sendingRef.current) return;
+      const target = e.target as HTMLElement | null;
+      const isOtherEditable =
+        target &&
+        target !== hiddenInputRef.current &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (isOtherEditable) return;
+
+      if (document.activeElement !== hiddenInputRef.current) {
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          lastInteractionRef.current = Date.now();
+          hiddenInputRef.current?.focus({ preventScroll: true });
+          setDraft((prev) => (prev.length < 1000 ? prev + e.key : prev));
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          lastInteractionRef.current = Date.now();
+          hiddenInputRef.current?.focus({ preventScroll: true });
+          setDraft((prev) => prev.slice(0, -1));
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [bubbleOpen]);
 
   useEffect(() => {
-    if (!bubbleOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setBubbleOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    if (bubbleOpen) {
+      const t = window.setTimeout(() => {
+        hiddenInputRef.current?.focus({ preventScroll: true });
+      }, 150);
+      return () => window.clearTimeout(t);
+    }
   }, [bubbleOpen]);
 
   useEffect(() => {
     return () => {
       stopPhysics();
       activeRequestRef.current?.abort();
+      if (clickBurstRef.current.singleTimer !== null) {
+        window.clearTimeout(clickBurstRef.current.singleTimer);
+      }
+      if (reactionClearTimerRef.current !== null) {
+        window.clearTimeout(reactionClearTimerRef.current);
+      }
     };
   }, [stopPhysics]);
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (userScrollRef.current) {
+      userScrollRef.current.scrollTop = userScrollRef.current.scrollHeight;
     }
-  }, [messages, awaitingFirstToken, draft, bubbleOpen]);
+  }, [draft, activeSentPrompt, bubbleOpen]);
 
-  const catalogSummary = useMemo(() => {
-    if (!apps.length) return '';
-    return apps
-      .slice(0, 10)
-      .map((a) => {
-        const pricing = getAppPricing(a);
-        const priceLabel =
-          pricing.type === 'paid'
-            ? formatAppDisplayPrice(a, currency, formatPrice, { overrideUsd: pricing.priceUsd })
-            : pricing.type === 'token'
-              ? `${pricing.tokenPrice} VTX Tokens`
-              : 'Free';
-        return `- ${a.title} (${a.category}, ${priceLabel})`;
-      })
-      .join('\n');
-  }, [apps, currency, formatPrice]);
+  useEffect(() => {
+    if (aiScrollRef.current) {
+      aiScrollRef.current.scrollTop = aiScrollRef.current.scrollHeight;
+    }
+  }, [aiReply, awaitingFirstToken, bubbleOpen]);
 
   if (hidden) return null;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    lastInteractionRef.current = Date.now();
     stopPhysics();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -461,9 +780,15 @@ export function BlizzBotWidget({
     const dy = e.clientY - st.startClientY;
     if (!st.moved && Math.hypot(dx, dy) > 6) {
       st.moved = true;
+      if (clickBurstRef.current.singleTimer !== null) {
+        window.clearTimeout(clickBurstRef.current.singleTimer);
+        clickBurstRef.current.singleTimer = null;
+      }
+      clickBurstRef.current.count = 0;
     }
     if (!st.moved) return;
 
+    lastInteractionRef.current = Date.now();
     const bounds = computeBounds(viewportRef.current);
     const rawX = st.origX + dx;
     const rawY = st.origY + dy;
@@ -481,7 +806,7 @@ export function BlizzBotWidget({
     if (prevSample) {
       const dt = Math.max(4, now - prevSample.t);
       const instantVx = ((e.clientX - prevSample.x) / dt) * 16.667;
-      mvTilt.set(clamp(instantVx * 0.9, -20, 20));
+      mvTilt.set(clamp(instantVx * 0.9, -22, 22));
     }
 
     st.samples.push({ x: e.clientX, y: e.clientY, t: now });
@@ -496,6 +821,7 @@ export function BlizzBotWidget({
     if (!st || st.pointerId !== e.pointerId) return;
     dragStateRef.current = null;
     setIsDragging(false);
+    lastInteractionRef.current = Date.now();
 
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -507,14 +833,36 @@ export function BlizzBotWidget({
 
     if (!st.moved && !cancelled) {
       mvTilt.set(0);
-      setBubbleOpen((prev) => !prev);
-      if (!prefersReducedMotion) {
-        void bounceControls.start({
-          scaleX: [1, 1.12, 0.93, 1.04, 1],
-          scaleY: [1, 0.88, 1.12, 0.97, 1],
-          y: [0, -8, 0],
-          transition: { duration: 0.36, ease: BUBBLE_EASE },
-        });
+      const now = Date.now();
+      const burst = clickBurstRef.current;
+      if (burst.singleTimer !== null) {
+        window.clearTimeout(burst.singleTimer);
+        burst.singleTimer = null;
+      }
+
+      if (now - burst.lastAt <= 340) {
+        burst.count += 1;
+      } else {
+        burst.count = 1;
+      }
+      burst.lastAt = now;
+
+      if (burst.count === 1) {
+        burst.singleTimer = window.setTimeout(() => {
+          burst.singleTimer = null;
+          burst.count = 0;
+          setBubbleOpen((prev) => !prev);
+          if (!prefersReducedMotion) {
+            void bounceControls.start({
+              scaleX: [1, 1.14, 0.92, 1.04, 1],
+              scaleY: [1, 0.86, 1.14, 0.96, 1],
+              y: [0, -10, 0],
+              transition: { duration: 0.38, ease: BUBBLE_EASE },
+            });
+          }
+        }, 230);
+      } else {
+        triggerMultiClickReaction(burst.count);
       }
       return;
     }
@@ -531,15 +879,14 @@ export function BlizzBotWidget({
       vy = ((last.y - first.y) / dt) * 16.667;
     }
 
-    // Playful edge rebound if released right on an edge
     const bounds = computeBounds(viewportRef.current);
     const curX = mvX.get();
     const curY = mvY.get();
     if (Math.hypot(vx, vy) < 1.2) {
-      if (curX <= bounds.minX + 1) vx = 7.5;
-      else if (curX >= bounds.maxX - 1) vx = -7.5;
-      if (curY <= bounds.minY + 1) vy = 7.5;
-      else if (curY >= bounds.maxY - 1) vy = -7.5;
+      if (curX <= bounds.minX + 1) vx = 8;
+      else if (curX >= bounds.maxX - 1) vx = -8;
+      if (curY <= bounds.minY + 1) vy = 8;
+      else if (curY >= bounds.maxY - 1) vy = -8;
     }
 
     if (Math.hypot(vx, vy) >= 1.2) {
@@ -549,177 +896,40 @@ export function BlizzBotWidget({
     }
   };
 
-  const sendMessage = async (textOverride?: string) => {
-    const clean = (textOverride ?? draft).trim();
-    if (!clean || sending) return;
-
-    activeRequestRef.current?.abort();
-    const controller = new AbortController();
-    activeRequestRef.current = controller;
-
-    const userMsg: BlizzMessage = {
-      id: `u-${Date.now()}`,
-      role: 'user',
-      text: clean,
-    };
-    const botMsgId = `b-${Date.now()}`;
-
-    const historyPayload = messages
-      .filter((m) => !m.isError)
-      .slice(-8)
-      .map((m) => ({ role: m.role, text: m.text }));
-
-    setMessages((prev) => [...prev, userMsg]);
-    if (!textOverride) setDraft('');
-    setSending(true);
-    setAwaitingFirstToken(true);
-
-    let botBubbleCreated = false;
-    const appendBotText = (chunk: string) => {
-      if (!chunk) return;
-      if (!botBubbleCreated) {
-        botBubbleCreated = true;
-        setAwaitingFirstToken(false);
-        setMessages((prev) => [...prev, { id: botMsgId, role: 'model', text: chunk }]);
-        if (!prefersReducedMotion) {
-          void bounceControls.start({
-            y: [0, -7, 0],
-            scale: [1, 1.08, 1],
-            transition: { duration: 0.32, ease: BUBBLE_EASE },
-          });
-        }
-      } else {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === botMsgId ? { ...m, text: m.text + chunk } : m))
-        );
-      }
-    };
-
-    try {
-      const res = await fetch('/api/blizz/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream, application/json',
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: clean,
-          history: historyPayload,
-          currentView,
-          userName,
-          catalogSummary,
-          currencyCode: currency,
-          currencySymbol: currencyInfo.symbol,
-          currencyName: currencyInfo.name,
-          currencyRateFromUsd: currencyInfo.rateFromUsd,
-          stream: true,
-        }),
-      });
-
-      const contentType = res.headers.get('content-type') || '';
-
-      if (res.ok && contentType.includes('text/event-stream') && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-
-          const events = buffer.split('\n\n');
-          buffer = events.pop() || '';
-
-          for (const rawEvent of events) {
-            const line = rawEvent
-              .split('\n')
-              .find((l) => l.startsWith('data:'));
-            if (!line) continue;
-            const jsonText = line.slice(5).trim();
-            if (!jsonText) continue;
-            let payload: { delta?: string; done?: boolean; error?: string };
-            try {
-              payload = JSON.parse(jsonText) as { delta?: string; done?: boolean; error?: string };
-            } catch {
-              continue;
-            }
-            if (payload.error) {
-              throw new Error(payload.error);
-            }
-            if (payload.delta) {
-              appendBotText(payload.delta);
-            }
-          }
-        }
-
-        if (!botBubbleCreated) {
-          throw new Error('Blizz hakutoa jibu. Tafadhali jaribu tena.');
-        }
-      } else {
-        const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
-        if (!res.ok || !data.reply) {
-          throw new Error(data.error || 'Imeshindwa kupata jibu kutoka kwa Blizz.');
-        }
-        appendBotText(data.reply);
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return;
-      const errText =
-        err instanceof Error ? err.message : 'Kuna hitilafu kidogo. Tafadhali jaribu tena.';
-      setAwaitingFirstToken(false);
-      setMessages((prev) => {
-        if (botBubbleCreated) {
-          return prev.map((m) => (m.id === botMsgId ? { ...m, text: errText, isError: true } : m));
-        }
-        return [
-          ...prev,
-          {
-            id: `e-${Date.now()}`,
-            role: 'model',
-            text: errText,
-            isError: true,
-          },
-        ];
-      });
-    } finally {
-      setAwaitingFirstToken(false);
-      setSending(false);
-      if (activeRequestRef.current === controller) {
-        activeRequestRef.current = null;
-      }
-    }
+  const focusUserBubbleInput = () => {
+    lastInteractionRef.current = Date.now();
+    if (sending) return;
+    hiddenInputRef.current?.focus({ preventScroll: true });
   };
 
-  const handleReset = () => {
-    activeRequestRef.current?.abort();
-    setSending(false);
-    setAwaitingFirstToken(false);
-    setMessages([]);
-    setDraft('');
-    inputRef.current?.focus();
-  };
-
-  const hasTypedLive = draft.length > 0;
-  const maxBubbleStageHeight = Math.max(170, Math.min(300, viewport.vvHeight - BOT_SIZE - 48));
+  const showAiBubble = awaitingFirstToken || Boolean(aiReply);
+  const displayUserText = activeSentPrompt ?? draft;
+  const isShowingPlaceholder = activeSentPrompt === null && draft.length === 0;
+  const maxUserBubbleHeight = Math.max(
+    60,
+    Math.min(115, Math.floor((viewport.vvHeight - BOT_HEIGHT - 120) * 0.42))
+  );
+  const maxAiBubbleHeight = Math.max(
+    84,
+    Math.min(175, viewport.vvHeight - BOT_HEIGHT - maxUserBubbleHeight - 64)
+  );
 
   return (
     <>
-      {/* Floating Inline Message Bubble Cluster Above (or Below if near top) the Bot */}
+      {/* Minimal Floating Direct-Type Bubbles (User Top, AI Below, Side-Aware & Smoothly Following Bot) */}
       <AnimatePresence>
         {bubbleOpen && (
           <motion.section
-            key="blizz-inline-bubbles"
+            key="blizz-floating-bubbles"
             role="dialog"
-            aria-label="Mazungumzo ya haraka na Blizz"
+            aria-label="Mazungumzo na Blizz"
             style={{
               position: 'fixed',
               left: 0,
               top: 0,
-              width: bubbleWidth,
-              x: bubbleLeft,
-              y: bubbleAnchorY,
+              width: bubbleMaxWidth,
+              x: smoothBubbleLeft,
+              y: smoothBubbleAnchorY,
               zIndex: 55,
             }}
             initial={{ opacity: 0 }}
@@ -728,191 +938,206 @@ export function BlizzBotWidget({
             transition={{ duration: prefersReducedMotion ? 0.08 : 0.18, ease: BUBBLE_EASE }}
             className="pointer-events-none"
           >
+            {/* Visually hidden textarea (16px font prevents iOS Safari zoom; enterKeyHint="send" triggers mobile Send key) */}
+            <textarea
+              ref={hiddenInputRef}
+              value={draft}
+              onChange={(e) => {
+                if (sending) return;
+                lastInteractionRef.current = Date.now();
+                setDraft(e.target.value.slice(0, 1000));
+              }}
+              onFocus={() => setIsInputFocused(true)}
+              onBlur={() => setIsInputFocused(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendMessage(draft);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setBubbleOpen(false);
+                }
+              }}
+              enterKeyHint="send"
+              inputMode="text"
+              autoComplete="off"
+              aria-label="Andika ujumbe kwa Blizz"
+              style={{ fontSize: '16px' }}
+              className="fixed left-0 top-0 w-px h-px opacity-0 pointer-events-none resize-none overflow-hidden"
+            />
+
             <motion.div
               style={{ y: bubbleShiftY }}
-              initial={prefersReducedMotion ? undefined : { scale: 0.92 }}
-              animate={{ scale: 1 }}
-              exit={prefersReducedMotion ? undefined : { scale: 0.94 }}
-              transition={{ duration: prefersReducedMotion ? 0.08 : 0.18, ease: BUBBLE_EASE }}
-              className="flex flex-col gap-2 pointer-events-auto"
+              initial={prefersReducedMotion ? undefined : { scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={prefersReducedMotion ? undefined : { scale: 0.92, opacity: 0 }}
+              transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: BUBBLE_EASE }}
+              className={`flex flex-col gap-2.5 ${
+                isBotOnLeft ? 'items-start' : 'items-end'
+              }`}
             >
-            {/* Message Bubbles Stage: User on LEFT, Bot on RIGHT */}
-            <div
-              ref={scrollRef}
-              style={{ maxHeight: maxBubbleStageHeight }}
-              className="w-full overflow-y-auto no-scrollbar px-1 py-1 flex flex-col gap-2 scroll-smooth"
-            >
-              {/* Initial friendly greeting on the RIGHT if no messages and user hasn't typed yet */}
-              {messages.length === 0 && !hasTypedLive && !awaitingFirstToken && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.18, ease: BUBBLE_EASE }}
-                  className="flex justify-end"
-                >
-                  <div className="max-w-[84%] px-3.5 py-2.5 rounded-[18px_18px_4px_18px] bg-white text-[#0F172A] text-[13px] font-medium leading-snug shadow-[0_10px_28px_rgba(0,0,0,0.45)] border border-sky-200/80">
-                    Mambo{userName ? `, ${userName.split(' ')[0]}` : ''}! Andika swali lako hapa chini, nitakujibu papo hapo.
-                  </div>
-                </motion.div>
-              )}
-
-              {/* Conversation History: User messages LEFT (justify-start), Bot responses RIGHT (justify-end) */}
-              {messages.map((msg) => {
-                const isUser = msg.role === 'user';
-                return (
-                  <motion.div
-                    key={msg.id}
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ duration: 0.18, ease: BUBBLE_EASE }}
-                    className={`flex ${isUser ? 'justify-start' : 'justify-end'}`}
-                  >
-                    <div
-                      className={`max-w-[84%] px-3.5 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap break-words shadow-[0_10px_26px_rgba(0,0,0,0.42)] ${
-                        isUser
-                          ? 'rounded-[18px_18px_18px_4px] bg-[#0284C7] text-white font-medium border border-sky-300/35'
-                          : msg.isError
-                            ? 'rounded-[18px_18px_4px_18px] bg-[#FEF2F2] text-[#991B1B] border border-red-300'
-                            : 'rounded-[18px_18px_4px_18px] bg-white text-[#0F172A] font-normal border border-sky-200/80'
-                      }`}
-                    >
-                      {msg.text}
-                    </div>
-                  </motion.div>
-                );
-              })}
-
-              {/* Live Typing Bubble on LEFT while user is typing */}
-              <AnimatePresence>
-                {hasTypedLive && (
-                  <motion.div
-                    key="live-user-draft-bubble"
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -8, scale: 0.95 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.95 }}
-                    transition={{ duration: 0.14, ease: BUBBLE_EASE }}
-                    className="flex justify-start"
-                  >
-                    <div className="max-w-[84%] px-3.5 py-2.5 rounded-[18px_18px_18px_4px] bg-[#0C4A6E]/95 text-sky-50 text-[13px] leading-relaxed whitespace-pre-wrap break-words border border-sky-400/55 shadow-[0_10px_26px_rgba(0,0,0,0.42)] backdrop-blur-md">
-                      <span>{draft}</span>
-                      {!prefersReducedMotion && (
-                        <motion.span
-                          aria-hidden="true"
-                          animate={{ opacity: [1, 0, 1] }}
-                          transition={{ duration: 0.85, repeat: Infinity, ease: 'linear' }}
-                          className="inline-block w-[2px] h-[14px] bg-sky-300 align-middle ml-0.5 rounded-full"
-                        />
-                      )}
-                    </div>
-                  </motion.div>
+              {/* 1. USER BUBBLE (TOP): Click & Type Directly Inside with Live Typewriter + Blinking Cursor */}
+              <motion.div
+                ref={userScrollRef}
+                role="textbox"
+                tabIndex={0}
+                aria-label="Bonyeza kuandika ujumbe"
+                onClick={focusUserBubbleInput}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    focusUserBubbleInput();
+                  }
+                }}
+                style={{ maxHeight: maxUserBubbleHeight }}
+                animate={
+                  prefersReducedMotion
+                    ? undefined
+                    : { y: [0, -5, 0] }
+                }
+                transition={
+                  prefersReducedMotion
+                    ? undefined
+                    : { duration: 3.1, repeat: Infinity, ease: 'easeInOut' }
+                }
+                className={`pointer-events-auto cursor-text w-fit max-w-full min-w-[144px] min-h-[44px] overflow-y-auto no-scrollbar overscroll-contain px-3.5 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap break-words backdrop-blur-xl transition-colors duration-150 ${
+                  isBotOnLeft
+                    ? 'rounded-[18px_18px_18px_4px]'
+                    : 'rounded-[18px_18px_4px_18px]'
+                } ${
+                  activeSentPrompt !== null
+                    ? 'bg-[#0284C7]/95 text-white font-medium border border-sky-300/45 shadow-[0_12px_30px_rgba(0,0,0,0.45)]'
+                    : isInputFocused
+                      ? 'bg-[#0C4A6E]/95 text-sky-50 border border-sky-300/70 shadow-[0_12px_32px_rgba(14,165,233,0.3)]'
+                      : 'bg-[#0F172A]/92 text-sky-50 border border-sky-400/40 shadow-[0_12px_30px_rgba(0,0,0,0.5)]'
+                }`}
+              >
+                {isShowingPlaceholder ? (
+                  <span className="inline-flex items-center text-sky-200/75 select-none">
+                    {!prefersReducedMotion && (
+                      <motion.span
+                        aria-hidden="true"
+                        animate={{ opacity: [1, 0, 1] }}
+                        transition={{ duration: 0.85, repeat: Infinity, ease: 'linear' }}
+                        className="inline-block w-[2px] h-[15px] bg-sky-300 mr-1 rounded-full shrink-0"
+                      />
+                    )}
+                    <span>Andika hapa...</span>
+                  </span>
+                ) : (
+                  <span className="inline">
+                    <span>{displayUserText}</span>
+                    {activeSentPrompt === null && !prefersReducedMotion && (
+                      <motion.span
+                        aria-hidden="true"
+                        animate={{ opacity: [1, 0, 1] }}
+                        transition={{ duration: 0.8, repeat: Infinity, ease: 'linear' }}
+                        className="inline-block w-[2px] h-[15px] bg-sky-300 align-middle ml-0.5 rounded-full"
+                      />
+                    )}
+                  </span>
                 )}
-              </AnimatePresence>
+              </motion.div>
 
-              {/* Thinking Dot Animation Bubble on RIGHT while bot is thinking */}
+              {/* 2. AI RESPONSE BUBBLE (BELOW USER BUBBLE): 3-Dot Loading -> Scrollable Live Reply */}
               <AnimatePresence>
-                {awaitingFirstToken && (
+                {showAiBubble && (
                   <motion.div
-                    key="bot-thinking-bubble"
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 8, scale: 0.94 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={{ duration: 0.16, ease: BUBBLE_EASE }}
-                    className="flex justify-end"
-                  >
-                    <div
-                      aria-label="Blizz anafikiria"
-                      className="px-4 py-3 rounded-[18px_18px_4px_18px] bg-white border border-sky-200/85 shadow-[0_10px_26px_rgba(0,0,0,0.42)] flex items-center gap-1.5"
-                    >
-                      {[0, 1, 2].map((idx) => (
-                        <motion.span
-                          key={idx}
-                          className="w-2 h-2 rounded-full bg-sky-500"
-                          animate={
-                            prefersReducedMotion
-                              ? undefined
-                              : {
-                                  y: [0, -5, 0],
-                                  scale: [0.85, 1.18, 0.85],
-                                  opacity: [0.4, 1, 0.4],
-                                }
+                    key="blizz-ai-floating-bubble"
+                    initial={
+                      prefersReducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: -6, scale: 0.92 }
+                    }
+                    animate={
+                      prefersReducedMotion
+                        ? { opacity: 1 }
+                        : {
+                            opacity: 1,
+                            scale: 1,
+                            y: [0, -5, 0],
                           }
-                          transition={{
-                            duration: 0.72,
-                            repeat: Infinity,
-                            delay: idx * 0.15,
-                            ease: 'easeInOut',
-                          }}
-                        />
-                      ))}
-                    </div>
+                    }
+                    exit={
+                      prefersReducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: -4, scale: 0.94 }
+                    }
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0.1 }
+                        : {
+                            opacity: { duration: 0.18, ease: BUBBLE_EASE },
+                            scale: { duration: 0.2, ease: BUBBLE_EASE },
+                            y: {
+                              duration: 3.4,
+                              delay: 0.45,
+                              repeat: Infinity,
+                              ease: 'easeInOut',
+                            },
+                          }
+                    }
+                    className={`pointer-events-auto w-fit max-w-full shadow-[0_14px_34px_rgba(0,0,0,0.48)] ${
+                      isBotOnLeft
+                        ? 'rounded-[18px_18px_18px_4px]'
+                        : 'rounded-[18px_18px_4px_18px]'
+                    } ${
+                      aiError
+                        ? 'bg-[#FEF2F2] text-[#991B1B] border border-red-300'
+                        : 'bg-white text-[#0F172A] border border-sky-200/90'
+                    }`}
+                  >
+                    {awaitingFirstToken ? (
+                      <div
+                        aria-label="Blizz anafikiria"
+                        className="px-4 py-3 flex items-center gap-1.5"
+                      >
+                        {[0, 1, 2].map((idx) => (
+                          <motion.span
+                            key={idx}
+                            className="w-2 h-2 rounded-full bg-sky-500"
+                            animate={
+                              prefersReducedMotion
+                                ? undefined
+                                : {
+                                    y: [0, -5, 0],
+                                    scale: [0.85, 1.18, 0.85],
+                                    opacity: [0.4, 1, 0.4],
+                                  }
+                            }
+                            transition={{
+                              duration: 0.72,
+                              repeat: Infinity,
+                              delay: idx * 0.15,
+                              ease: 'easeInOut',
+                            }}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div
+                        ref={aiScrollRef}
+                        style={{ maxHeight: maxAiBubbleHeight }}
+                        className="px-3.5 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap break-words overflow-y-auto no-scrollbar overscroll-contain"
+                      >
+                        {aiReply}
+                      </div>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
-            </div>
-
-            {/* Compact Floating Input Capsule */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendMessage();
-              }}
-              className="flex items-center gap-1 p-1.5 rounded-2xl bg-[#13161D]/95 backdrop-blur-xl border border-white/15 shadow-[0_16px_38px_rgba(0,0,0,0.62)]"
-            >
-              <input
-                ref={inputRef}
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Andika ujumbe..."
-                maxLength={1000}
-                disabled={sending}
-                aria-label="Andika ujumbe kwa Blizz"
-                className="flex-1 min-w-0 h-11 px-3 bg-transparent text-[13.5px] text-white placeholder:text-[#9CA3AF] outline-none disabled:opacity-60"
-              />
-
-              {messages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  aria-label="Futa mazungumzo"
-                  title="Anza upya"
-                  className="w-11 h-11 rounded-xl flex items-center justify-center text-[#9CA3AF] hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setBubbleOpen(false)}
-                aria-label="Funga ujumbe wa Blizz"
-                title="Funga"
-                className="w-11 h-11 rounded-xl flex items-center justify-center text-[#9CA3AF] hover:text-white hover:bg-white/10 transition-colors shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-
-              <button
-                type="submit"
-                disabled={sending || !draft.trim()}
-                aria-label="Tuma ujumbe"
-                className="w-11 h-11 rounded-xl bg-sky-500 hover:bg-sky-400 text-white flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-40 shadow-[0_4px_14px_rgba(14,165,233,0.45)]"
-              >
-                <Send className="w-4 h-4 -translate-x-[0.5px]" />
-              </button>
-            </form>
             </motion.div>
           </motion.section>
         )}
       </AnimatePresence>
 
-      {/* Smooth Draggable & Edge-Bouncing Animated Bot Orb */}
+      {/* Free-Body Transparent Floating, Multi-Reaction, Autonomous Animated Robot */}
       <motion.div
         role="button"
         tabIndex={0}
         aria-label={bubbleOpen ? 'Funga ujumbe wa Blizz' : 'Fungua ujumbe wa Blizz'}
         aria-expanded={bubbleOpen}
-        title="Blizz (Gusa au buruta popote)"
+        title="Blizz (Gusa, gusa mara nyingi, au buruta popote)"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishDrag(e, false)}
@@ -920,6 +1145,7 @@ export function BlizzBotWidget({
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
+            lastInteractionRef.current = Date.now();
             setBubbleOpen((prev) => !prev);
           }
         }}
@@ -927,87 +1153,99 @@ export function BlizzBotWidget({
           position: 'fixed',
           top: 0,
           left: 0,
-          width: BOT_SIZE,
-          height: BOT_SIZE,
+          width: BOT_WIDTH,
+          height: BOT_HEIGHT,
           x: mvX,
           y: mvY,
           rotate: mvTilt,
           zIndex: 56,
           touchAction: 'none',
         }}
-        whileHover={prefersReducedMotion ? undefined : { scale: 1.07 }}
-        className={`select-none outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-full ${
+        whileHover={prefersReducedMotion ? undefined : { scale: 1.09, y: -3 }}
+        className={`select-none outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-2xl ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
       >
-        {/* Outer reactive aura glow */}
+        {/* Multi-click Reaction Callout */}
+        <AnimatePresence>
+          {reactionBadge && (
+            <motion.div
+              key={reactionBadge}
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.7 }}
+              animate={{ opacity: 1, y: -10, scale: 1 }}
+              exit={{ opacity: 0, y: -18, scale: 0.85 }}
+              transition={{ duration: 0.22, ease: BUBBLE_EASE }}
+              className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-white text-[#0F172A] text-[11px] font-bold whitespace-nowrap shadow-[0_8px_20px_rgba(0,0,0,0.45)] border border-sky-200 z-10"
+            >
+              {reactionBadge}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Subtle floor/hover ambient shadow underneath the free-body feet */}
         {!prefersReducedMotion && (
           <motion.span
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-1.5 rounded-full bg-sky-400/25 blur-md"
+            className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 w-10 h-2.5 rounded-full bg-sky-400/25 blur-sm"
             animate={
               awaitingFirstToken
-                ? { scale: [1, 1.32, 1], opacity: [0.45, 0.9, 0.45] }
-                : sending
-                  ? { scale: [1, 1.2, 1], opacity: [0.35, 0.7, 0.35] }
-                  : { scale: [0.96, 1.14, 0.96], opacity: [0.25, 0.55, 0.25] }
+                ? { scaleX: [0.85, 1.35, 0.85], opacity: [0.45, 0.9, 0.45] }
+                : { scaleX: [0.8, 1.15, 0.8], opacity: [0.25, 0.5, 0.25] }
             }
-            transition={{
-              duration: awaitingFirstToken ? 0.9 : 2.6,
-              repeat: Infinity,
-              ease: 'easeInOut',
-            }}
+            transition={{ duration: awaitingFirstToken ? 0.9 : 2.6, repeat: Infinity, ease: 'easeInOut' }}
           />
         )}
 
-        {/* Multi-layered lively robot movement wrapper */}
+        {/* Bounce + Autonomous Dance + Continuous Idle Float Layers */}
         <motion.div
           animate={bounceControls}
           className="w-full h-full flex items-center justify-center"
         >
           <motion.div
-            animate={
-              prefersReducedMotion
-                ? undefined
-                : isDragging
-                  ? { scale: 1.09, y: -2, rotate: 0 }
-                  : awaitingFirstToken
-                    ? {
-                        y: [0, -7, 0, -4, 0],
-                        rotate: [-7, 7, -6, 6, 0],
-                        scale: [1, 1.06, 0.98, 1.04, 1],
-                      }
-                    : sending
-                      ? {
-                          y: [0, -5, 0],
-                          rotate: [-3, 3, -2, 0],
-                          scale: [1, 1.04, 1],
-                        }
-                      : {
-                          y: [0, -6, 1, -4, 0],
-                          x: [0, 1.8, 0, -1.8, 0],
-                          rotate: [0, -5, 3, -2, 4, 0],
-                          scale: [1, 1.03, 0.99, 1.02, 1],
-                        }
-            }
-            transition={
-              isDragging
-                ? { type: 'spring', stiffness: 420, damping: 26 }
-                : awaitingFirstToken
-                  ? { duration: 1.1, repeat: Infinity, ease: 'easeInOut' }
-                  : sending
-                    ? { duration: 0.9, repeat: Infinity, ease: 'easeInOut' }
-                    : { duration: 4.2, repeat: Infinity, ease: 'easeInOut' }
-            }
+            animate={danceControls}
             className="w-full h-full flex items-center justify-center"
           >
-            <BotRobotAvatar
-              size={BOT_SIZE}
-              isThinking={awaitingFirstToken}
-              isResponding={sending && !awaitingFirstToken}
-              isDragging={isDragging}
-              reducedMotion={prefersReducedMotion}
-            />
+            <motion.div
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : isDragging
+                    ? { scale: 1.1, y: -4, rotate: 0 }
+                    : awaitingFirstToken
+                      ? {
+                          y: [0, -10, 0, -6, 0],
+                          rotate: [-9, 9, -7, 7, 0],
+                          scale: [1, 1.07, 0.97, 1.05, 1],
+                        }
+                      : sending
+                        ? {
+                            y: [0, -7, 0],
+                            rotate: [-4, 4, -2, 0],
+                            scale: [1, 1.05, 1],
+                          }
+                        : {
+                            y: [0, -8, 1, -6, 0],
+                            x: [0, 3, -2, 2.5, 0],
+                            rotate: [0, -6, 4, -3, 5, 0],
+                            scale: [1, 1.04, 0.98, 1.03, 1],
+                          }
+              }
+              transition={
+                isDragging
+                  ? { type: 'spring', stiffness: 420, damping: 24 }
+                  : awaitingFirstToken
+                    ? { duration: 1.0, repeat: Infinity, ease: 'easeInOut' }
+                    : sending
+                      ? { duration: 0.85, repeat: Infinity, ease: 'easeInOut' }
+                      : { duration: 3.8, repeat: Infinity, ease: 'easeInOut' }
+              }
+              className="w-full h-full flex items-center justify-center"
+            >
+              <FreeBodyRobotVisual
+                isThinking={awaitingFirstToken}
+                isResponding={sending && !awaitingFirstToken}
+              />
+            </motion.div>
           </motion.div>
         </motion.div>
       </motion.div>
