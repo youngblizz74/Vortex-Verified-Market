@@ -28,9 +28,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const builtIndexHtml = path.join(distDir, 'index.html');
+          if (fs.existsSync(builtIndexHtml)) {
+            const appRouteDir = path.join(distDir, 'app');
+            fs.mkdirSync(appRouteDir, {recursive: true});
+            fs.copyFileSync(builtIndexHtml, path.join(appRouteDir, 'index.html'));
+          }
           const builtAdminHtml = path.join(distDir, 'admin.html');
           if (fs.existsSync(builtAdminHtml)) {
-            const adminRouteDir = path.join(distDir, 'vortex-ops-7d91c4e8b2f64a1f');
+            const adminRouteDir = path.join(distDir, 'admin');
             fs.mkdirSync(adminRouteDir, {recursive: true});
             fs.copyFileSync(builtAdminHtml, path.join(adminRouteDir, 'index.html'));
           }

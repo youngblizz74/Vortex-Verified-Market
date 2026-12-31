@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Menu,
   LogOut,
-  ArrowUpRight,
   Home,
   Users,
   UploadCloud,
@@ -189,15 +188,6 @@ export function AdminHeader({
             <Settings className="w-4 h-4" />
           </button>
 
-
-          <a
-            href="/"
-            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/10 text-xs text-[#9CA3AF] hover:text-white hover:border-white/25 transition-colors whitespace-nowrap shrink-0"
-            title="Open Public Market"
-          >
-            <span className="hidden xl:inline">Market</span>
-            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-          </a>
 
           {user && (
             <div className="flex items-center gap-2 pl-1.5 sm:pl-2 border-l border-white/10 shrink-0">

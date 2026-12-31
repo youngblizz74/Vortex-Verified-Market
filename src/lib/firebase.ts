@@ -53,7 +53,7 @@ if (typeof window !== 'undefined' && typeof console !== 'undefined') {
 
 const isAdminConsoleRuntime =
   typeof window !== 'undefined' &&
-  /^\/(?:vortex-ops-7d91c4e8b2f64a1f(?:\/.*)?|admin\.html)$/i.test(window.location.pathname);
+  /^\/(?:admin(?:\/.*)?|admin\.html)$/i.test(window.location.pathname);
 
 const defaultApp = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(firebaseConfig);
 const adminAppName = 'vortex_admin_isolated_app';

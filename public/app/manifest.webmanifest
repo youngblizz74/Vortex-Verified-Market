@@ -1,10 +1,10 @@
 {
-  "id": "/",
+  "id": "/app/",
   "name": "Vortex Premium Market",
   "short_name": "Vortex",
   "description": "Discover and manage verified Android apps in Vortex Premium Market.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/app/",
+  "scope": "/app/",
   "display": "standalone",
   "display_override": [
     "standalone",

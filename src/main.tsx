@@ -5,8 +5,12 @@ import { PreferencesProvider } from './contexts/PreferencesContext.tsx';
 import { initPwaAutoUpdater } from './lib/swUpdate.ts';
 import './index.css';
 
-// Register the PWA service worker and automatically apply updates when a new Market build deploys.
-initPwaAutoUpdater('Vortex');
+// Register the dedicated User PWA service worker strictly scoped to /app/
+initPwaAutoUpdater('Vortex', {
+  appMode: 'user',
+  scope: '/app/',
+  swUrl: '/app/sw.js',
+});
 
 createRoot(document.getElementById('root')!).render(
   <PreferencesProvider>

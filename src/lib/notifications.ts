@@ -97,7 +97,7 @@ export async function showBrowserNotification(params: {
           icon,
           badge,
           tag: params.tag,
-          data: { url: params.url || '/' },
+          data: { url: params.url || '/app/' },
         });
         return true;
       }

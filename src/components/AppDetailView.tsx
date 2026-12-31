@@ -433,9 +433,7 @@ export function AppDetailView({
   };
 
   const handleShare = async () => {
-    const rawBase = (import.meta.env?.BASE_URL || '/').replace(/\/+$/, '');
-    const prefix = rawBase && rawBase !== '/' ? rawBase : '';
-    const shareUrl = `${window.location.origin}${prefix}/app/${encodeURIComponent(app.id)}`;
+    const shareUrl = `${window.location.origin}/app/item/${encodeURIComponent(app.id)}`;
     if (navigator.share) {
       try {
         await navigator.share({

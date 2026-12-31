@@ -4,7 +4,11 @@ import AdminApp from './AdminApp.tsx';
 import { initPwaAutoUpdater } from '../lib/swUpdate.ts';
 import '../index.css';
 
-initPwaAutoUpdater('Vortex admin');
+initPwaAutoUpdater('Vortex admin', {
+  appMode: 'admin',
+  scope: '/admin/',
+  swUrl: '/admin/sw.js',
+});
 
 const container = document.getElementById('root') || document.getElementById('admin-root');
 if (container) {

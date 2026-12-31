@@ -7,7 +7,7 @@ import {
   useReducedMotion,
   useSpring,
 } from 'framer-motion';
-import { RotateCcw } from 'lucide-react';
+import { MessageSquarePlus, RotateCcw } from 'lucide-react';
 import type { AppEntry } from '../types/marketplace';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { formatAppDisplayPrice, getAppPricing } from '../lib/rewards';
@@ -839,6 +839,43 @@ export function BlizzBotWidget({
     [executePromptForTurn]
   );
 
+  const startNewChat = useCallback(() => {
+    lastInteractionRef.current = Date.now();
+    activeRequestRef.current?.abort();
+    activeRequestRef.current = null;
+    if (speakingTimerRef.current !== null) {
+      window.clearTimeout(speakingTimerRef.current);
+      speakingTimerRef.current = null;
+    }
+    if (emotionResetTimerRef.current !== null) {
+      window.clearTimeout(emotionResetTimerRef.current);
+      emotionResetTimerRef.current = null;
+    }
+    isBusyRef.current = false;
+    userScrolledUpRef.current = false;
+    setHasTopFade(false);
+    setSpeakingHold(false);
+    setBotEmotion('happy');
+    setTurns([]);
+    setDraft('');
+    showReaction('Chat mpya! ✨', 1000);
+    if (!prefersReducedMotion) {
+      void bounceControls.start({
+        scaleX: [1, 1.14, 0.92, 1.04, 1],
+        scaleY: [1, 0.88, 1.12, 0.96, 1],
+        y: [0, -10, 0],
+        transition: { duration: 0.42, ease: BUBBLE_EASE },
+      });
+    }
+    emotionResetTimerRef.current = window.setTimeout(() => {
+      emotionResetTimerRef.current = null;
+      setBotEmotion('neutral');
+    }, 1600);
+    window.setTimeout(() => {
+      hiddenInputRef.current?.focus({ preventScroll: true });
+    }, 60);
+  }, [bounceControls, prefersReducedMotion, showReaction]);
+
   // Desktop: type anywhere immediately when chat bubbles are open
   useEffect(() => {
     if (!bubbleOpen) return;
@@ -1382,24 +1419,8 @@ export function BlizzBotWidget({
         )}
       </AnimatePresence>
 
-      {/* Articulated Multi-Part Free-Body Blizz Robot */}
+      {/* Articulated Multi-Part Free-Body Blizz Robot + Foot-Side New Chat Pulse Button */}
       <motion.div
-        role="button"
-        tabIndex={0}
-        aria-label={bubbleOpen ? 'Funga ujumbe wa Blizz' : 'Fungua ujumbe wa Blizz'}
-        aria-expanded={bubbleOpen}
-        title="Blizz (Gusa, gusa mara nyingi, au buruta popote)"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={(e) => finishDrag(e, false)}
-        onPointerCancel={(e) => finishDrag(e, true)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            lastInteractionRef.current = Date.now();
-            setBubbleOpen((prev) => !prev);
-          }
-        }}
         style={{
           position: 'fixed',
           top: 0,
@@ -1408,73 +1429,176 @@ export function BlizzBotWidget({
           height: BOT_HEIGHT,
           x: mvX,
           y: mvY,
-          rotate: mvTilt,
           zIndex: 56,
-          touchAction: 'none',
         }}
-        whileHover={prefersReducedMotion ? undefined : { scale: 1.08, y: -3 }}
-        className={`select-none outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-2xl ${
-          isDragging ? 'cursor-grabbing' : 'cursor-grab'
-        }`}
+        className="pointer-events-none select-none"
       >
-        {/* Multi-click Reaction Callout */}
-        <AnimatePresence>
-          {reactionBadge && (
+        <motion.div
+          role="button"
+          tabIndex={0}
+          aria-label={bubbleOpen ? 'Funga ujumbe wa Blizz' : 'Fungua ujumbe wa Blizz'}
+          aria-expanded={bubbleOpen}
+          title="Blizz (Gusa, gusa mara nyingi, au buruta popote)"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={(e) => finishDrag(e, false)}
+          onPointerCancel={(e) => finishDrag(e, true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              lastInteractionRef.current = Date.now();
+              setBubbleOpen((prev) => !prev);
+            }
+          }}
+          style={{
+            rotate: mvTilt,
+            touchAction: 'none',
+          }}
+          whileHover={prefersReducedMotion ? undefined : { scale: 1.08, y: -3 }}
+          className={`pointer-events-auto relative w-full h-full outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-2xl ${
+            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+        >
+          {/* Multi-click Reaction Callout */}
+          <AnimatePresence>
+            {reactionBadge && (
+              <motion.div
+                key={reactionBadge}
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.7 }}
+                animate={{ opacity: 1, y: -10, scale: 1 }}
+                exit={{ opacity: 0, y: -18, scale: 0.85 }}
+                transition={{ duration: 0.22, ease: BUBBLE_EASE }}
+                className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-white text-[#0F172A] text-[11px] font-bold whitespace-nowrap shadow-[0_8px_20px_rgba(0,0,0,0.45)] border border-sky-200 z-10"
+              >
+                {reactionBadge}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Ambient Hover Shadow Beneath Boots */}
+          {!prefersReducedMotion && (
+            <motion.span
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 w-10 h-2.5 rounded-full bg-sky-400/25 blur-sm"
+              animate={
+                isThinking
+                  ? { scaleX: [0.85, 1.35, 0.85], opacity: [0.45, 0.9, 0.45] }
+                  : { scaleX: [0.8, 1.15, 0.8], opacity: [0.25, 0.5, 0.25] }
+              }
+              transition={{
+                duration: isThinking ? 0.9 : 2.6,
+                repeat: Infinity,
+                ease: 'easeInOut',
+              }}
+            />
+          )}
+
+          {/* Physics Bounce + Multi-Click Dance Container Wrapping Articulated Robot */}
+          <motion.div
+            animate={bounceControls}
+            className="w-full h-full flex items-center justify-center"
+          >
             <motion.div
-              key={reactionBadge}
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.7 }}
-              animate={{ opacity: 1, y: -10, scale: 1 }}
-              exit={{ opacity: 0, y: -18, scale: 0.85 }}
-              transition={{ duration: 0.22, ease: BUBBLE_EASE }}
-              className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-white text-[#0F172A] text-[11px] font-bold whitespace-nowrap shadow-[0_8px_20px_rgba(0,0,0,0.45)] border border-sky-200 z-10"
+              animate={danceControls}
+              className="w-full h-full flex items-center justify-center"
             >
-              {reactionBadge}
+              <ArticulatedBlizzBot
+                width={BOT_WIDTH}
+                height={BOT_HEIGHT}
+                isListening={isListening}
+                bubbleOnLeft={isBotOnLeft}
+                typingPulse={typingPulse}
+                isThinking={isThinking}
+                isResponding={isResponding}
+                isDragging={isDragging}
+                velocityRef={velocityRef}
+                emotion={botEmotion}
+                reducedMotion={prefersReducedMotion}
+              />
+            </motion.div>
+          </motion.div>
+        </motion.div>
+
+        {/* Animated Pulse New-Chat Button Beside Blizz's Feet When Chat Is Open */}
+        <AnimatePresence>
+          {bubbleOpen && (
+            <motion.div
+              key="blizz-new-chat-foot-btn"
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.55, x: isBotOnLeft ? -8 : 8 }
+              }
+              animate={{ opacity: 1, scale: 1, x: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.6, x: isBotOnLeft ? -6 : 6 }
+              }
+              transition={{ duration: 0.22, ease: BUBBLE_EASE }}
+              style={{ touchAction: 'manipulation' }}
+              className={`pointer-events-auto absolute bottom-1 z-20 ${
+                isBotOnLeft ? 'left-[calc(100%+4px)]' : 'right-[calc(100%+4px)]'
+              }`}
+            >
+              <div className="relative flex items-center justify-center">
+                {!prefersReducedMotion && (
+                  <>
+                    <motion.span
+                      aria-hidden="true"
+                      animate={{ scale: [1, 1.65, 1.85], opacity: [0.65, 0.2, 0] }}
+                      transition={{ duration: 1.6, repeat: Infinity, ease: 'easeOut' }}
+                      className="pointer-events-none absolute inset-0 rounded-full bg-sky-400/60"
+                    />
+                    <motion.span
+                      aria-hidden="true"
+                      animate={{ scale: [1, 1.45, 1.6], opacity: [0.55, 0.2, 0] }}
+                      transition={{
+                        duration: 1.6,
+                        delay: 0.55,
+                        repeat: Infinity,
+                        ease: 'easeOut',
+                      }}
+                      className="pointer-events-none absolute inset-0 rounded-full border border-cyan-300/80"
+                    />
+                  </>
+                )}
+                <motion.button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    startNewChat();
+                  }}
+                  whileHover={prefersReducedMotion ? undefined : { scale: 1.12 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : {
+                          scale: [1, 1.07, 1],
+                          boxShadow: [
+                            '0 4px 14px rgba(14,165,233,0.45)',
+                            '0 6px 22px rgba(56,189,248,0.8)',
+                            '0 4px 14px rgba(14,165,233,0.45)',
+                          ],
+                        }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? undefined
+                      : { duration: 1.6, repeat: Infinity, ease: 'easeInOut' }
+                  }
+                  aria-label="Anza chat mpya"
+                  title="Anza chat mpya"
+                  className="relative flex items-center justify-center w-8 h-8 rounded-full bg-gradient-to-br from-sky-400 via-sky-500 to-cyan-500 text-slate-950 border border-sky-100/80 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+                >
+                  <MessageSquarePlus className="w-4 h-4" strokeWidth={2.3} />
+                </motion.button>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
-
-        {/* Ambient Hover Shadow Beneath Boots */}
-        {!prefersReducedMotion && (
-          <motion.span
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 w-10 h-2.5 rounded-full bg-sky-400/25 blur-sm"
-            animate={
-              isThinking
-                ? { scaleX: [0.85, 1.35, 0.85], opacity: [0.45, 0.9, 0.45] }
-                : { scaleX: [0.8, 1.15, 0.8], opacity: [0.25, 0.5, 0.25] }
-            }
-            transition={{
-              duration: isThinking ? 0.9 : 2.6,
-              repeat: Infinity,
-              ease: 'easeInOut',
-            }}
-          />
-        )}
-
-        {/* Physics Bounce + Multi-Click Dance Container Wrapping Articulated Robot */}
-        <motion.div
-          animate={bounceControls}
-          className="w-full h-full flex items-center justify-center"
-        >
-          <motion.div
-            animate={danceControls}
-            className="w-full h-full flex items-center justify-center"
-          >
-            <ArticulatedBlizzBot
-              width={BOT_WIDTH}
-              height={BOT_HEIGHT}
-              isListening={isListening}
-              bubbleOnLeft={isBotOnLeft}
-              typingPulse={typingPulse}
-              isThinking={isThinking}
-              isResponding={isResponding}
-              isDragging={isDragging}
-              velocityRef={velocityRef}
-              emotion={botEmotion}
-              reducedMotion={prefersReducedMotion}
-            />
-          </motion.div>
-        </motion.div>
       </motion.div>
     </>
   );

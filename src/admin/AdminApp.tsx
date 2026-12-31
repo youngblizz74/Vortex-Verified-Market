@@ -5,9 +5,8 @@ import {
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import {
-  ArrowUpRight,
   Eye,
   EyeOff,
   Loader2,
@@ -332,13 +331,31 @@ export default function AdminApp() {
           };
         }
         setUserProfile(profile);
-        let adminFlag = isInitialAdminEmail(fbUser.email, fbUser.emailVerified);
-        if (!adminFlag) {
-          const adminDoc = await getDoc(doc(db, 'admins', fbUser.uid)).catch(() => null);
-          adminFlag = Boolean(adminDoc?.exists());
+        let adminFlag = false;
+        try {
+          const idToken = await fbUser.getIdToken(true);
+          const verifyRes = await fetch('/api/admin/auth/verify', {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${idToken}` },
+            cache: 'no-store',
+          });
+          if (verifyRes.ok) {
+            const verifyData = (await verifyRes.json()) as { authorized?: boolean };
+            adminFlag = verifyData?.authorized === true;
+          } else {
+            const errBody = (await verifyRes.json().catch(() => ({}))) as { error?: string };
+            if (errBody?.error) {
+              setAuthError(errBody.error);
+            }
+          }
+        } catch (verifyErr) {
+          console.error('Server admin verification error:', verifyErr);
+          setAuthError('Unable to verify administrator permissions with server. Please try again.');
         }
+
         setIsAdmin(adminFlag);
         if (adminFlag) {
+          setAuthError('');
           await ensureCategoriesIfNeeded(fbUser);
           await seedVipEcosystemIfNeeded({ ...profile, role: 'admin' });
           await loadAdminDataRef.current(true);
@@ -755,9 +772,6 @@ export default function AdminApp() {
               >
                 Switch Account
               </button>
-              <a href="/" className="px-4 py-2 rounded-lg bg-emerald-500 text-[#0D0F13] text-xs font-semibold">
-                Return to Market
-              </a>
             </div>
           </div>
         ) : (
@@ -1055,15 +1069,11 @@ export default function AdminApp() {
                     </div>
                   </div>
 
-                  {/* Drawer Footer */}
-                  <div className="pt-4 border-t border-white/10 space-y-2">
-                    <a
-                      href="/"
-                      className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-white/10 text-xs font-semibold text-[#9CA3AF] hover:text-white transition-colors"
-                    >
-                      <span>Open Public Marketplace</span>
-                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-                    </a>
+                  {/* Drawer Footer (Standalone Admin Isolation — No cross-app links) */}
+                  <div className="pt-4 border-t border-white/10">
+                    <p className="text-[10px] font-mono text-center text-[#6B7280] tracking-wider uppercase">
+                      Isolated Admin Workspace · /admin/
+                    </p>
                   </div>
                 </aside>
               </div>

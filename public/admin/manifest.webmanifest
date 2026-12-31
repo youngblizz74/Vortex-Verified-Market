@@ -1,10 +1,10 @@
 {
-  "id": "/vortex-ops-7d91c4e8b2f64a1f/",
+  "id": "/admin/",
   "name": "Vortex Admin Console",
   "short_name": "VortexAdmin",
-  "description": "Operations console for Vortex Premium Market governance, app approvals, and analytics.",
-  "start_url": "/vortex-ops-7d91c4e8b2f64a1f/",
-  "scope": "/vortex-ops-7d91c4e8b2f64a1f/",
+  "description": "Independent operations console for Vortex Premium Market governance, approvals, and analytics.",
+  "start_url": "/admin/",
+  "scope": "/admin/",
   "display": "standalone",
   "display_override": [
     "standalone",

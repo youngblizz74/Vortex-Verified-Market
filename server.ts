@@ -525,6 +525,7 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedAuthUser 
 
 interface AuthedRequest extends Request {
   user?: VerifiedAuthUser;
+  rawIdToken?: string;
 }
 
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -540,6 +541,7 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
   req.user = user;
+  req.rawIdToken = match[1];
   next();
 }
 
@@ -1775,6 +1777,18 @@ function normalizeTanzaniaLocalPhone(rawPhone: string): string | null {
 
 function isVerifiedAdminRequest(req: AuthedRequest): boolean {
   return isVerifiedAdminUser(req.user);
+}
+
+async function verifyAdminRequestAsync(req: AuthedRequest): Promise<boolean> {
+  if (!req.user) return false;
+  if (isVerifiedAdminUser(req.user)) return true;
+  if (!req.user.emailVerified || !req.rawIdToken) return false;
+  try {
+    const adminDoc = await fetchFirestoreDocRest(`admins/${req.user.uid}`, req.rawIdToken, 0, 3500);
+    return Boolean(adminDoc && adminDoc.active !== false);
+  } catch {
+    return false;
+  }
 }
 
 function convertToTzsAmount(amount: number, currency: string): number {
@@ -7274,8 +7288,26 @@ const adminUserEmailSchema = z.object({
   kind: z.enum(['message', 'warning', 'suspension', 'vip', 'info']).default('message'),
 });
 
+app.get('/api/admin/auth/verify', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const authorized = await verifyAdminRequestAsync(req);
+  if (!authorized) {
+    res.status(403).json({
+      authorized: false,
+      error: 'Administrator privileges required.',
+    });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({
+    authorized: true,
+    uid: req.user?.uid,
+    email: req.user?.email || null,
+    emailVerified: Boolean(req.user?.emailVerified),
+  });
+});
+
 app.post('/api/admin/users/send-email', requireAuth, async (req: AuthedRequest, res: Response) => {
-  if (!isVerifiedAdminRequest(req)) {
+  if (!(await verifyAdminRequestAsync(req))) {
     res.status(403).json({ sent: false, error: 'Administrator access required.' });
     return;
   }
@@ -7377,7 +7409,7 @@ app.post('/api/admin/users/send-email', requireAuth, async (req: AuthedRequest, 
 });
 
 app.post('/api/admin/system/wipe-storage', requireAuth, async (req: AuthedRequest, res: Response) => {
-  if (!isVerifiedAdminRequest(req)) {
+  if (!(await verifyAdminRequestAsync(req))) {
     res.status(403).json({ ok: false, error: 'Administrator access required.' });
     return;
   }
@@ -7523,7 +7555,7 @@ const adminAiScanSchema = z.object({
 });
 
 app.post('/api/admin/ai/scan-apk', requireAuth, async (req: AuthedRequest, res: Response) => {
-  if (!isVerifiedAdminRequest(req)) {
+  if (!(await verifyAdminRequestAsync(req))) {
     res.status(403).json({ error: 'Ruhusa ya msimamizi mkuu inahitajika.' });
     return;
   }
@@ -7734,7 +7766,7 @@ const adminAiOpsSchema = z.object({
 });
 
 app.post('/api/admin/ai/ops', requireAuth, async (req: AuthedRequest, res: Response) => {
-  if (!isVerifiedAdminRequest(req)) {
+  if (!(await verifyAdminRequestAsync(req))) {
     res.status(403).json({ error: 'Ruhusa ya msimamizi mkuu inahitajika.' });
     return;
   }
@@ -8257,16 +8289,18 @@ function getAppBuildId(): string {
     ? [
         path.join(distDir, 'index.html'),
         path.join(distDir, 'admin.html'),
-        path.resolve(__dirname, 'public', 'sw.js'),
-        path.resolve(__dirname, 'public', 'manifest.webmanifest'),
-        path.resolve(__dirname, 'public', 'admin-manifest.webmanifest'),
+        path.resolve(__dirname, 'public', 'app', 'sw.js'),
+        path.resolve(__dirname, 'public', 'admin', 'sw.js'),
+        path.resolve(__dirname, 'public', 'app', 'manifest.webmanifest'),
+        path.resolve(__dirname, 'public', 'admin', 'manifest.webmanifest'),
       ]
     : [
         path.resolve(__dirname, 'index.html'),
         path.resolve(__dirname, 'admin.html'),
-        path.resolve(__dirname, 'public', 'sw.js'),
-        path.resolve(__dirname, 'public', 'manifest.webmanifest'),
-        path.resolve(__dirname, 'public', 'admin-manifest.webmanifest'),
+        path.resolve(__dirname, 'public', 'app', 'sw.js'),
+        path.resolve(__dirname, 'public', 'admin', 'sw.js'),
+        path.resolve(__dirname, 'public', 'app', 'manifest.webmanifest'),
+        path.resolve(__dirname, 'public', 'admin', 'manifest.webmanifest'),
       ];
 
   for (const file of filesToHash) {
@@ -8301,18 +8335,10 @@ async function startServer(): Promise<void> {
     res.status(500).json({ error: 'Internal server error. Please try again.' });
   });
 
-  // Ensure PWA manifests and service worker always serve with spec-compliant headers.
-  app.use((req, res, next) => {
-    if (req.path === '/manifest.webmanifest' || req.path === '/admin-manifest.webmanifest') {
-      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (req.path === '/sw.js') {
-      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      res.setHeader('Service-Worker-Allowed', '/');
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-    }
-    next();
-  });
+  const buildRedirectWithQuery = (basePath: string, req: Request): string => {
+    const qIdx = req.originalUrl.indexOf('?');
+    return qIdx >= 0 ? `${basePath}${req.originalUrl.slice(qIdx)}` : basePath;
+  };
 
   app.get('/api/app-version', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
@@ -8322,9 +8348,62 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get('/sw.js', (_req, res) => {
-    const publicSwPath = path.resolve(__dirname, 'public', 'sw.js');
-    const distSwPath = path.resolve(__dirname, 'dist', 'sw.js');
+  // Disable legacy root PWA manifests, legacy root SW, and obsolete paths so neither app uses "/" scope.
+  app.get(['/sw.js', '/manifest.webmanifest', '/admin-manifest.webmanifest'], (_req, res) => {
+    res
+      .status(410)
+      .set({ 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' })
+      .send('Gone: Legacy root PWA artifact disabled.');
+  });
+
+  app.get(/^\/(?:vortex-ops-7d91c4e8b2f64a1f|old|legacy)(?:\/.*)?$/i, (_req, res) => {
+    res
+      .status(410)
+      .set({ 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' })
+      .send('Gone: This legacy route has been disabled.');
+  });
+
+  // Scoped PWA manifests (/app/ and /admin/ only)
+  app.get('/app/manifest.webmanifest', (_req, res) => {
+    const publicPath = path.resolve(__dirname, 'public', 'app', 'manifest.webmanifest');
+    const distPath = path.resolve(__dirname, 'dist', 'app', 'manifest.webmanifest');
+    const sourcePath = fs.existsSync(publicPath) ? publicPath : distPath;
+    try {
+      const raw = fs.readFileSync(sourcePath, 'utf-8');
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'application/manifest+json; charset=utf-8',
+          'Cache-Control': 'no-cache, must-revalidate',
+        })
+        .send(raw);
+    } catch {
+      res.status(404).send('Manifest unavailable');
+    }
+  });
+
+  app.get('/admin/manifest.webmanifest', (_req, res) => {
+    const publicPath = path.resolve(__dirname, 'public', 'admin', 'manifest.webmanifest');
+    const distPath = path.resolve(__dirname, 'dist', 'admin', 'manifest.webmanifest');
+    const sourcePath = fs.existsSync(publicPath) ? publicPath : distPath;
+    try {
+      const raw = fs.readFileSync(sourcePath, 'utf-8');
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'application/manifest+json; charset=utf-8',
+          'Cache-Control': 'no-cache, must-revalidate',
+        })
+        .send(raw);
+    } catch {
+      res.status(404).send('Manifest unavailable');
+    }
+  });
+
+  // Scoped Service Workers (/app/sw.js and /admin/sw.js)
+  app.get('/app/sw.js', (_req, res) => {
+    const publicSwPath = path.resolve(__dirname, 'public', 'app', 'sw.js');
+    const distSwPath = path.resolve(__dirname, 'dist', 'app', 'sw.js');
     const sourcePath = fs.existsSync(publicSwPath) ? publicSwPath : distSwPath;
     try {
       const raw = fs.readFileSync(sourcePath, 'utf-8');
@@ -8333,13 +8412,57 @@ async function startServer(): Promise<void> {
         .status(200)
         .set({
           'Content-Type': 'application/javascript; charset=utf-8',
-          'Service-Worker-Allowed': '/',
+          'Service-Worker-Allowed': '/app/',
           'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
         })
         .send(stamped);
     } catch {
-      res.status(404).send('// Service worker unavailable');
+      res.status(404).send('// User service worker unavailable');
     }
+  });
+
+  app.get('/admin/sw.js', (_req, res) => {
+    const publicSwPath = path.resolve(__dirname, 'public', 'admin', 'sw.js');
+    const distSwPath = path.resolve(__dirname, 'dist', 'admin', 'sw.js');
+    const sourcePath = fs.existsSync(publicSwPath) ? publicSwPath : distSwPath;
+    try {
+      const raw = fs.readFileSync(sourcePath, 'utf-8');
+      const stamped = raw.replace(/__VORTEX_BUILD_ID__/g, getAppBuildId());
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Service-Worker-Allowed': '/admin/',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        })
+        .send(stamped);
+    } catch {
+      res.status(404).send('// Admin service worker unavailable');
+    }
+  });
+
+  // Enforce strict trailing-slash entrypoints and redirect "/" -> "/app/" without manifest or installability on "/".
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    if (
+      req.path === '/' ||
+      req.path === '/index.html' ||
+      req.path === '/app' ||
+      req.path === '/app/index.html'
+    ) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.redirect(302, buildRedirectWithQuery('/app/', req));
+      return;
+    }
+    if (req.path === '/admin' || req.path === '/admin.html' || req.path === '/admin/index.html') {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.redirect(302, buildRedirectWithQuery('/admin/', req));
+      return;
+    }
+    next();
   });
 
   if (!IS_PROD) {
@@ -8352,18 +8475,29 @@ async function startServer(): Promise<void> {
     const stripViteClient = (html: string) =>
       html.replace(/<script\s+type="module"\s+src="\/@vite\/client"><\/script>\s*/gi, '');
 
-    // Permanently disable legacy Admin and old version routes; keep only the upgraded app
-    // and the active non-obvious Admin Console route.
-    app.get(/^(?:\/admin(?:\/.*|\.html)?|\/old(?:\/.*)?|\/legacy(?:\/.*)?)$/i, (_req, res) => {
-      res.status(410).set({ 'Cache-Control': 'no-store' }).send('Gone: This legacy route has been disabled.');
-    });
-
-    app.get(/^\/vortex-ops-7d91c4e8b2f64a1f(?:\/.*)?$/, async (req, res, next) => {
+    app.get(/^\/admin\/.*$/, async (req, res, next) => {
       try {
         const htmlPath = path.resolve(__dirname, 'admin.html');
         const template = fs.readFileSync(htmlPath, 'utf-8');
         const html = stripViteClient(await vite.transformIndexHtml(req.originalUrl, template));
-        res.status(200).set({ 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(html);
+        res
+          .status(200)
+          .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate' })
+          .end(html);
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.get(/^\/app\/.*$/, async (req, res, next) => {
+      try {
+        const htmlPath = path.resolve(__dirname, 'index.html');
+        const template = fs.readFileSync(htmlPath, 'utf-8');
+        const html = stripViteClient(await vite.transformIndexHtml(req.originalUrl, template));
+        res
+          .status(200)
+          .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate' })
+          .end(html);
       } catch (err) {
         next(err);
       }
@@ -8371,33 +8505,27 @@ async function startServer(): Promise<void> {
 
     app.use(vite.middlewares);
 
-    // Fallback to marketplace SPA index.html for client-side routes
-    app.get('*', async (req, res, next) => {
+    // Any remaining unknown non-API route redirects to /app/ rather than serving HTML on "/" scope
+    app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
       }
-      try {
-        const htmlPath = path.resolve(__dirname, 'index.html');
-        const template = fs.readFileSync(htmlPath, 'utf-8');
-        const html = stripViteClient(await vite.transformIndexHtml(req.originalUrl, template));
-        res.status(200).set({ 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(html);
-      } catch (err) {
-        next(err);
-      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.redirect(302, '/app/');
     });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
 
-    // Permanently disable legacy Admin, direct HTML, and old version routes BEFORE static files.
-    app.get(/^(?:\/admin(?:\/.*|\.html)?|\/old(?:\/.*)?|\/legacy(?:\/.*)?)$/i, (_req, res) => {
-      res.status(410).set({ 'Cache-Control': 'no-store' }).send('Gone: This legacy route has been disabled.');
-    });
-
-    // Non-obvious Admin entry point. This does not replace Firebase admin auth.
-    app.get(/^\/vortex-ops-7d91c4e8b2f64a1f(?:\/.*)?$/, (_req, res) => {
+    // Dedicated HTML entrypoints for /admin/... and /app/... BEFORE static middleware
+    app.get(/^\/admin\/.*$/, (_req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'admin.html'));
+    });
+
+    app.get(/^\/app\/.*$/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(path.join(distDir, 'index.html'));
     });
 
     app.use(
@@ -8423,7 +8551,7 @@ async function startServer(): Promise<void> {
         return;
       }
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.redirect(302, '/app/');
     });
   }
 

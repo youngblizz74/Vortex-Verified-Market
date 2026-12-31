@@ -189,7 +189,7 @@ const VIEW_PATHS: Record<ActiveView, string> = {
   vip: '/vip',
   rewards: '/rewards',
   notifications: '/notifications',
-  detail: '/app',
+  detail: '/item',
   about: '/about',
   privacy: '/privacy',
   terms: '/terms',
@@ -201,18 +201,13 @@ const VIEW_PATHS: Record<ActiveView, string> = {
 };
 
 function getAppBasePrefix(): string {
-  const raw = (import.meta.env?.BASE_URL || '/').replace(/\/+$/, '');
-  if (raw && raw !== '/') return raw;
-  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/vortex-market-premium')) {
-    return '/vortex-market-premium';
-  }
-  return '';
+  return '/app';
 }
 
 function stripBasePrefix(pathname: string): string {
   const prefix = getAppBasePrefix();
   let cleaned = pathname || '/';
-  if (prefix && cleaned.startsWith(prefix)) {
+  if (cleaned === prefix || cleaned.startsWith(`${prefix}/`)) {
     cleaned = cleaned.slice(prefix.length) || '/';
   }
   return cleaned.replace(/\/+$/, '') || '/';
@@ -221,7 +216,7 @@ function stripBasePrefix(pathname: string): string {
 function withBasePrefix(routePath: string): string {
   const prefix = getAppBasePrefix();
   const normalized = routePath.startsWith('/') ? routePath : `/${routePath}`;
-  return prefix ? `${prefix}${normalized === '/' ? '/' : normalized}` : normalized;
+  return `${prefix}${normalized === '/' ? '/' : normalized}`;
 }
 
 function parseRouteFromLocation(): { view: ActiveView; appId: string | null } {
@@ -231,6 +226,9 @@ function parseRouteFromLocation(): { view: ActiveView; appId: string | null } {
     return { view: 'detail', appId: queryAppId.trim() };
   }
   const path = stripBasePrefix(window.location.pathname);
+  if (path.startsWith('/item/')) {
+    return { view: 'detail', appId: decodeURIComponent(path.slice(6)) };
+  }
   if (path.startsWith('/app/')) {
     return { view: 'detail', appId: decodeURIComponent(path.slice(5)) };
   }
@@ -901,7 +899,7 @@ export default function App() {
   };
 
   const handleSelectApp = (app: AppEntry, mode: 'download' | 'update' = 'download') => {
-    const nextPath = withBasePrefix(`/app/${encodeURIComponent(app.id)}`);
+    const nextPath = withBasePrefix(`/item/${encodeURIComponent(app.id)}`);
     if (window.location.pathname !== nextPath) {
       window.history.pushState({ view: 'detail', appId: app.id }, '', nextPath);
     }
@@ -918,8 +916,9 @@ export default function App() {
 
   const handleOpenInternalPath = (rawPath: string) => {
     const cleanPath = stripBasePrefix(rawPath.split('?')[0]);
-    if (cleanPath.startsWith('/app/')) {
-      const targetId = decodeURIComponent(cleanPath.slice(5));
+    if (cleanPath.startsWith('/item/') || cleanPath.startsWith('/app/')) {
+      const prefixLen = cleanPath.startsWith('/item/') ? 6 : 5;
+      const targetId = decodeURIComponent(cleanPath.slice(prefixLen));
       const found = apps.find((a) => a.id === targetId);
       if (found) {
         handleSelectApp(found);

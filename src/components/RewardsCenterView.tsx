@@ -70,7 +70,7 @@ export function RewardsCenterView({
   const referralCode = rewards?.referralCode || '';
   const referralLink =
     referralCode && typeof window !== 'undefined'
-      ? `${window.location.origin}/?ref=${encodeURIComponent(referralCode)}`
+      ? `${window.location.origin}/app/?ref=${encodeURIComponent(referralCode)}`
       : '';
 
   const categorized = useMemo(() => {
