@@ -55,7 +55,9 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
 
     try {
       const [healthRes, storageRes, gatewaysRes, emailRes] = await Promise.allSettled([
-        fetch('/api/health').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+        fetch('/api/health', { cache: 'no-store' }).then((r) =>
+          r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))
+        ),
         fetchStorageStatus(),
         fetchPaymentGatewaysStatus(),
         fetchEmailProviderStatus(),
@@ -70,12 +72,15 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
           persistenceMode?: string;
         };
         const mode = h.persistenceMode || 'unknown';
+        const storage = storageRes.status === 'fulfilled' ? storageRes.value : null;
+        const apkCount = storage?.apkCount ?? h.uploadedPackagesCount ?? h.packagesAvailable ?? 0;
+        const assetCount = storage?.assetCount ?? h.uploadedAssetsCount ?? 0;
         results.push({
           id: 'api-health',
           timestamp: nowIso,
           level: h.status === 'ok' ? (mode === 'memory' ? 'warning' : 'ok') : 'error',
           label: 'Backend Server (/api/health)',
-          message: `Status: ${h.status || 'unknown'} • APKs: ${h.uploadedPackagesCount ?? h.packagesAvailable ?? 0} • Images: ${h.uploadedAssetsCount ?? 0} • Server cache: ${mode}.`,
+          message: `Status: ${h.status || 'unknown'} • Persistence: ${mode} • APKs: ${apkCount} • Images: ${assetCount}.`,
         });
       } else {
         results.push({
@@ -90,19 +95,39 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
       if (storageRes.status === 'fulfilled') {
         const s = storageRes.value;
         const pool = s.pool;
-        const hasPoolIssues = Boolean(pool?.configured && s.backend !== 'multi_pool') || Boolean(pool?.configWarnings?.length);
+        const poolConfigured = Boolean(pool?.configured);
+        const healthyNodeCount = pool?.healthyNodeCount ?? 0;
+        const nodeCount = pool?.nodeCount ?? 0;
+        const allPoolNodesHealthy =
+          poolConfigured && nodeCount > 0 && healthyNodeCount === nodeCount;
+        const hasPoolIssues =
+          (poolConfigured && !allPoolNodesHealthy) || Boolean(pool?.configWarnings?.length);
         const nodeSummary =
           pool?.nodes && pool.nodes.length > 0
-            ? ` [${pool.nodes.map((n) => `${n.label}: ${n.healthy ? 'OK' : n.error || 'ERR'}`).join(', ')}]`
+            ? ` [${pool.nodes.map((n) => `${n.label} (${n.bucket}): ${n.healthy ? 'ACTIVE' : `INACTIVE${n.error ? ` - ${n.error}` : ''}`}`).join(', ')}]`
             : '';
         const warnSummary =
           pool?.configWarnings && pool.configWarnings.length > 0
             ? ` Warnings: ${pool.configWarnings.join(' ')}`
             : '';
+        const storageLevel: DiagnosticCheckItem['level'] = poolConfigured
+          ? healthyNodeCount === 0
+            ? 'error'
+            : hasPoolIssues
+              ? 'warning'
+              : 'ok'
+          : pool?.configWarnings?.length
+            ? 'error'
+            : 'warning';
+        const poolStatus = poolConfigured
+          ? ` — ${healthyNodeCount}/${nodeCount} R2 buckets active.${nodeSummary}${warnSummary}`
+          : s.backend === 'gcs'
+            ? ` — GCS bucket configured; this check does not verify its credentials.${warnSummary}`
+            : ` — No active cloud storage bucket; files are on local server disk.${warnSummary}`;
         results.push({
           id: 'storage-vault',
           timestamp: s.checkedAt || nowIso,
-          level: s.cloudBucketConfigured ? 'ok' : 'warning',
+          level: storageLevel,
           label: `Storage Vault (${
             s.backend === 'multi_pool'
               ? 'Multi-Project Pool'
@@ -112,14 +137,12 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
                   ? 'Cloud Bucket'
                   : 'Local Server Disk'
           })`,
-          message: `${s.apkCount} APK(s) (${s.apkTotalLabel}) • ${s.assetCount} image asset(s) (${s.assetTotalLabel})${
-            s.backend === 'multi_pool' && pool
-              ? ` — ${pool.healthyNodeCount}/${pool.nodeCount} projects online (${pool.combinedFreeLabel} free of ${pool.combinedCapacityLabel}).${warnSummary}`
-              : hasPoolIssues
-                ? ` — ${pool?.healthyNodeCount ?? 0}/${pool?.nodeCount ?? 0} projects online.${nodeSummary}${warnSummary}`
-                : s.cloudBucketConfigured
-                  ? ''
-                  : ' — Local disk only; configure STORAGE_NODE_* (or STORAGE_POOL_JSON) for persistent multi-project storage.'
+          message: `${s.apkCount} APK(s) (${s.apkTotalLabel}) • ${s.assetCount} image asset(s) (${s.assetTotalLabel})${poolStatus}${
+            poolConfigured
+              ? ` Capacity: ${pool?.combinedFreeLabel ?? '0 B'} free of ${pool?.combinedCapacityLabel ?? '0 B'}.`
+              : s.backend === 'local_vault'
+                ? ' Configure STORAGE_NODE_* (or STORAGE_POOL_JSON) for persistent multi-project storage.'
+                : ''
           }`,
         });
       } else {
@@ -134,14 +157,31 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
 
       if (gatewaysRes.status === 'fulfilled') {
         const g = gatewaysRes.value.gateways;
-        const primaryLive = Boolean(g.infinitypay?.live || g.nexus?.live);
-        const primaryLabel = g.infinitypay?.live ? 'InfinityPay' : g.nexus?.live ? 'Nexus StunPay' : 'InfinityPay';
+        const mainGateway = gatewaysRes.value.mainGateway;
+        const primaryGateway =
+          mainGateway === 'nexus'
+            ? g.nexus
+            : mainGateway === 'infinitypay'
+              ? g.infinitypay
+              : undefined;
+        const primaryLive = Boolean(primaryGateway?.live);
+        const sandboxMode = primaryGateway?.mode === 'sandbox';
+        const webhookConfigured = Boolean(gatewaysRes.value.webhookConfigured);
+        const paymentLevel: DiagnosticCheckItem['level'] = !primaryLive
+          ? 'error'
+          : sandboxMode || !webhookConfigured
+            ? 'warning'
+            : 'ok';
         results.push({
           id: 'payments-infinitypay',
           timestamp: nowIso,
-          level: primaryLive ? 'ok' : 'error',
+          level: paymentLevel,
           label: 'Payments & Alerts',
-          message: `${primaryLabel}: ${primaryLive ? 'LIVE' : 'OFF'} • Webhook: ${gatewaysRes.value.webhookConfigured ? 'Verified' : 'Optional'} • WhatsApp: ${g.whatsapp?.live ? `LIVE (${g.whatsapp.mode})` : 'OFF'}.`,
+          message: `${primaryGateway?.label || mainGateway || 'Main gateway'}: ${
+            !primaryLive ? 'OFF' : sandboxMode ? 'SANDBOX' : 'LIVE'
+          } • Webhook: ${webhookConfigured ? 'Verified' : 'Not configured'} • WhatsApp: ${
+            g.whatsapp?.live ? `LIVE (${g.whatsapp.mode})` : 'OFF'
+          }.`,
         });
       } else {
         results.push({

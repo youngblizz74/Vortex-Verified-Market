@@ -23,24 +23,30 @@ import firebaseConfig from '../../firebase-applet-config.json';
 if (typeof window !== 'undefined' && typeof console !== 'undefined') {
   const originalWarn = console.warn;
   const originalError = console.error;
-  console.warn = (...args: unknown[]) => {
-    const text = args.map((a) => String(a)).join(' ');
-    if (
+  const isFirestoreConnectivityNoise = (args: unknown[]) => {
+    const text = args
+      .map((arg) => {
+        if (arg instanceof Error) return arg.message;
+        if (typeof arg === 'string') return arg;
+        if (arg && typeof arg === 'object' && 'message' in arg) {
+          return String(arg.message);
+        }
+        return String(arg);
+      })
+      .join(' ');
+    return (
       text.includes('Could not reach Cloud Firestore backend') ||
-      (text.includes('Firestore') && text.includes('unavailable'))
-    ) {
-      return;
-    }
+      /Firestore.{0,80}(?:unavailable|timeout|timed?\s*out)|(?:unavailable|timeout|timed?\s*out).{0,80}Firestore/i.test(
+        text
+      )
+    );
+  };
+  console.warn = (...args: unknown[]) => {
+    if (isFirestoreConnectivityNoise(args)) return;
     originalWarn.apply(console, args);
   };
   console.error = (...args: unknown[]) => {
-    const text = args.map((a) => String(a)).join(' ');
-    if (
-      text.includes('Could not reach Cloud Firestore backend') ||
-      (text.includes('Firestore') && text.includes('unavailable'))
-    ) {
-      return;
-    }
+    if (isFirestoreConnectivityNoise(args)) return;
     originalError.apply(console, args);
   };
 }

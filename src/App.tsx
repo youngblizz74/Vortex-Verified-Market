@@ -330,6 +330,29 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const pingServer = () => {
+      if (document.visibilityState !== 'visible') return;
+      void fetch('/api/health', { method: 'GET', cache: 'no-store' })
+        .then((response) => {
+          if (!response.ok) {
+            console.warn(`Server keep-alive heartbeat failed: HTTP ${response.status}`);
+          }
+        })
+        .catch((err: unknown) => {
+          console.warn('Server keep-alive heartbeat failed:', err);
+        });
+    };
+
+    pingServer();
+    const intervalId = window.setInterval(pingServer, 3 * 60 * 1000);
+    document.addEventListener('visibilitychange', pingServer);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', pingServer);
+    };
+  }, []);
+
+  useEffect(() => {
     if (searchActive) {
       setHeaderVisible(true);
       const id = window.requestAnimationFrame(() => {
