@@ -81,8 +81,8 @@ export async function showBrowserNotification(params: {
     return false;
   }
 
-  const icon = params.icon || '/pwa-192x192.png';
-  const badge = '/pwa-192x192.png';
+  const icon = params.icon || '/pwa-192x192.png?v=bot3';
+  const badge = '/pwa-192x192.png?v=bot3';
 
   // Prefer Service Worker registration notifications (required for Android Chrome & installed PWAs)
   if ('serviceWorker' in navigator) {

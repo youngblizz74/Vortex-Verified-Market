@@ -582,7 +582,7 @@ export default function AdminApp() {
         ariaLabel="Vortex Central Admin Panel — Protas Felix"
         subtitle="CENTRAL ADMIN PANEL"
         ownerName="PROTAS FELIX"
-        logoSrc="/admin-pwa-512x512.png"
+        logoSrc="/admin-pwa-512x512.png?v=bot3"
         logoAlt="Blizz Admin"
       />
       <div className="min-h-screen flex flex-col bg-[#0D0F13] text-[#F3F4F6] overflow-x-clip">
@@ -603,7 +603,7 @@ export default function AdminApp() {
                 <>
                   <div className="text-center space-y-2">
                     <img
-                      src="/admin-pwa-192x192.png"
+                      src="/admin-pwa-192x192.png?v=bot3"
                       alt="Blizz Admin"
                       referrerPolicy="no-referrer"
                       className="w-16 h-16 bg-transparent object-contain mx-auto"
@@ -800,7 +800,7 @@ export default function AdminApp() {
                     <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-4">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <img
-                          src="/admin-pwa-192x192.png"
+                          src="/admin-pwa-192x192.png?v=bot3"
                           alt="Blizz Admin"
                           referrerPolicy="no-referrer"
                           className="w-9 h-9 bg-transparent object-contain shrink-0"

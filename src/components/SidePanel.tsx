@@ -269,7 +269,7 @@ export function SidePanel({
               className="flex items-center gap-2.5 min-w-0 font-display text-lg font-semibold tracking-[0.02em] text-[#F3F4F6] hover:text-[#10B981] transition-colors text-left leading-tight"
             >
               <img
-                src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
+                src={`${import.meta.env.BASE_URL}pwa-192x192.png?v=bot3`}
                 alt="Vortex"
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 bg-transparent object-contain shrink-0"

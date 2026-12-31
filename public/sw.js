@@ -14,11 +14,11 @@ function getAppShell(basePath) {
   return [
     basePath,
     `${basePath}index.html`,
-    `${basePath}manifest.webmanifest`,
-    `${basePath}favicon.ico`,
-    `${basePath}pwa-192x192.png`,
-    `${basePath}pwa-512x512.png`,
-    `${basePath}apple-touch-icon.png`,
+    `${basePath}manifest.webmanifest?v=bot3`,
+    `${basePath}favicon.ico?v=bot3`,
+    `${basePath}pwa-192x192.png?v=bot3`,
+    `${basePath}pwa-512x512.png?v=bot3`,
+    `${basePath}apple-touch-icon.png?v=bot3`,
   ];
 }
 
