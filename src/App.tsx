@@ -501,7 +501,27 @@ export default function App() {
   useEffect(() => {
     savePendingReferralFromUrl();
     testFirestoreConnection();
-    consumeGoogleRedirectResult(auth)
+
+    // Anti-Spin-Down Server Keep-Alive Heartbeat
+    const pingServerHealth = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      fetch('/api/health', { method: 'GET', cache: 'no-store' }).catch(() => {});
+    };
+
+    pingServerHealth();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        pingServerHealth();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const keepAliveTimer = window.setInterval(() => {
+      pingServerHealth();
+    }, 3 * 60 * 1000);
+
+    void consumeGoogleRedirectResult(auth)
       .then(async (cred) => {
         if (cred?.user) {
           try {
@@ -515,6 +535,7 @@ export default function App() {
       .catch((err) => {
         console.warn('consumeGoogleRedirectResult error:', err);
       });
+
     catalogPromiseRef.current = loadCatalog(undefined, { skipLiveCollections: true }).then(
       (settings) => {
         catalogLoadedOnceRef.current = true;
@@ -549,6 +570,8 @@ export default function App() {
       setHomeAds(liveAds);
     });
     return () => {
+      window.clearInterval(keepAliveTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubApps();
       unsubAds();
     };
