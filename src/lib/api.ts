@@ -404,6 +404,36 @@ export async function uploadImageAsset(
   return data;
 }
 
+export async function uploadMediaAsset(
+  file: File
+): Promise<{ url: string; fileName?: string; mime?: string; isVideo?: boolean }> {
+  const isVideo =
+    file.type.startsWith('video/') ||
+    /\.(mp4|webm|ogg|mov|m4v)$/i.test(file.name);
+
+  let uploadFile = file;
+  if (!isVideo && file.type.startsWith('image/')) {
+    const preparedFile = await normalizeImageForUpload(file, 'screenshot');
+    uploadFile = await materializeBlobForUpload(
+      preparedFile,
+      preparedFile.name || 'image.png',
+      preparedFile.type || 'image/png'
+    );
+  }
+
+  const res = await fetchWithAuthRetry('/api/assets/upload', (headers) => {
+    const form = new FormData();
+    form.append('image', uploadFile, uploadFile.name);
+    return { method: 'POST', headers, body: form };
+  });
+
+  const data = await parseJsonSafe<{ url: string; fileName?: string; mime?: string; isVideo?: boolean }>(res);
+  if (!res.ok) {
+    throw new Error(data.error || (isVideo ? 'Video upload failed.' : 'Media upload failed.'));
+  }
+  return data;
+}
+
 export interface UploadedAssetItem {
   url: string;
   fileName: string;

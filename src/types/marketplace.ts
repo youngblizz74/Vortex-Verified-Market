@@ -612,6 +612,8 @@ export interface HomeAd {
   description: string;
   badge?: string;
   imageUrl?: string;
+  videoUrl?: string;
+  mediaType?: 'image' | 'video';
   ctaLabel?: string;
   ctaUrl?: string;
   order: number;

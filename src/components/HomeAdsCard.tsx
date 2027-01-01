@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronLeft, ChevronRight, Megaphone } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Megaphone, Video, Volume2, VolumeX } from 'lucide-react';
 import type { HomeAd } from '../types/marketplace';
 import { HERO_BANNER } from '../data/seedCatalog';
 import { isSafeUrl } from '../lib/format';
@@ -18,6 +18,8 @@ export function HomeAdsCard({ ads, onOpenInternalPath }: HomeAdsCardProps) {
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const [dragOffset, setDragOffset] = useState(0);
+  const [isMuted, setIsMuted] = useState(true);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const isHorizontalSwipeRef = useRef(false);
   const didSwipeRef = useRef(false);
@@ -54,6 +56,7 @@ export function HomeAdsCard({ ads, onOpenInternalPath }: HomeAdsCardProps) {
   if (!current) return null;
 
   const hasValidImage = Boolean(current.imageUrl && isSafeUrl(current.imageUrl));
+  const hasVideo = Boolean(current.videoUrl && isSafeUrl(current.videoUrl));
   const rawCtaUrl = (current.ctaUrl || '').trim();
   const isInternalLink = rawCtaUrl.startsWith('/') && !rawCtaUrl.startsWith('//');
   const isExternalLink = !isInternalLink && Boolean(rawCtaUrl && isSafeUrl(rawCtaUrl));
@@ -172,18 +175,63 @@ export function HomeAdsCard({ ads, onOpenInternalPath }: HomeAdsCardProps) {
           hasCtaTarget ? 'cursor-pointer' : ''
         }`}
       >
-        <img
-          key={current.id}
-          src={hasValidImage ? current.imageUrl : HERO_BANNER}
-          alt={current.title}
-          referrerPolicy="no-referrer"
-          draggable={false}
-          className="banner-swap w-full h-full object-cover"
-          style={{
-            transform: dragOffset !== 0 ? `translate3d(${dragOffset}px, 0, 0) scale(1.03)` : undefined,
-            transition: dragOffset !== 0 ? 'none' : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
-        />
+        {hasVideo ? (
+          <video
+            key={`video-${current.id}`}
+            ref={videoRef}
+            src={current.videoUrl}
+            poster={hasValidImage ? current.imageUrl : undefined}
+            autoPlay
+            muted={isMuted}
+            loop
+            playsInline
+            preload="metadata"
+            draggable={false}
+            className="banner-swap w-full h-full object-cover"
+            style={{
+              transform: dragOffset !== 0 ? `translate3d(${dragOffset}px, 0, 0) scale(1.03)` : undefined,
+              transition: dragOffset !== 0 ? 'none' : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          />
+        ) : (
+          <img
+            key={`img-${current.id}`}
+            src={hasValidImage ? current.imageUrl : HERO_BANNER}
+            alt={current.title}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="banner-swap w-full h-full object-cover"
+            style={{
+              transform: dragOffset !== 0 ? `translate3d(${dragOffset}px, 0, 0) scale(1.03)` : undefined,
+              transition: dragOffset !== 0 ? 'none' : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          />
+        )}
+
+        {/* Audio Mute/Unmute Control for Video Ad */}
+        {hasVideo && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsMuted((prev) => !prev);
+            }}
+            aria-label={isMuted ? 'Washa sauti ya video (Unmute)' : 'Zima sauti ya video (Mute)'}
+            className="absolute top-4 right-4 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md text-white text-xs font-medium border border-white/15 transition-all shadow-lg active:scale-95"
+          >
+            {isMuted ? (
+              <>
+                <VolumeX className="w-3.5 h-3.5 text-amber-300" />
+                <span className="text-[11px] font-semibold text-amber-300">Muted</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="text-[11px] font-semibold text-emerald-400">Audio On</span>
+              </>
+            )}
+          </button>
+        )}
 
         {/* Gradient scrim inside the card for crisp text legibility */}
         <div
@@ -225,9 +273,17 @@ export function HomeAdsCard({ ads, onOpenInternalPath }: HomeAdsCardProps) {
           className="product-item-enter absolute inset-x-0 bottom-0 p-5 sm:p-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4 z-10"
         >
           <div className="min-w-0 space-y-1.5 max-w-2xl">
-            <span className="inline-block text-[11px] font-semibold uppercase tracking-wider text-[#34D399]">
-              {current.badge?.trim() || 'Featured'}
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-block text-[11px] font-semibold uppercase tracking-wider text-[#34D399]">
+                {current.badge?.trim() || 'Featured'}
+              </span>
+              {hasVideo && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold tracking-wider uppercase">
+                  <Video className="w-3 h-3 text-emerald-400" />
+                  Video Ad
+                </span>
+              )}
+            </div>
             <h3 className="text-xl sm:text-3xl font-bold text-white leading-tight line-clamp-1">
               {current.title}
             </h3>

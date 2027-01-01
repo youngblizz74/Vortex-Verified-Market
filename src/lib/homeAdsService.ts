@@ -79,6 +79,8 @@ export async function adminSaveHomeAd(input: {
   description: string;
   badge?: string;
   imageUrl?: string;
+  videoUrl?: string;
+  mediaType?: 'image' | 'video';
   ctaLabel?: string;
   ctaUrl?: string;
   order: number;
@@ -96,6 +98,8 @@ export async function adminSaveHomeAd(input: {
 
   const cleanBadge = (input.badge || '').trim().slice(0, 30);
   const cleanImageUrl = (input.imageUrl || '').trim().slice(0, 500);
+  const cleanVideoUrl = (input.videoUrl || '').trim().slice(0, 500);
+  const cleanMediaType = input.mediaType === 'video' ? 'video' : 'image';
   const cleanCtaLabel = (input.ctaLabel || '').trim().slice(0, 40);
   const cleanCtaUrl = (input.ctaUrl || '').trim().slice(0, 500);
   const cleanOrder = Math.max(0, Math.min(10000, Math.round(Number(input.order) || 0)));
@@ -105,6 +109,12 @@ export async function adminSaveHomeAd(input: {
     !/^(https?:\/\/|\/src\/assets\/|\/api\/assets\/)/.test(cleanImageUrl)
   ) {
     throw new Error('Image URL must start with https://, http://, or a valid asset path.');
+  }
+  if (
+    cleanVideoUrl &&
+    !/^(https?:\/\/|\/src\/assets\/|\/api\/assets\/)/.test(cleanVideoUrl)
+  ) {
+    throw new Error('Video URL must start with https://, http://, or a valid asset path.');
   }
   if (cleanCtaUrl && !/^(https?:\/\/|\/(?!\/))/.test(cleanCtaUrl)) {
     throw new Error('Action link must start with https://, http://, or / (e.g. /vip).');
@@ -121,10 +131,12 @@ export async function adminSaveHomeAd(input: {
     description: cleanDesc,
     order: cleanOrder,
     active: Boolean(input.active),
+    mediaType: cleanMediaType,
     updatedAt: serverTimestamp(),
   };
   if (cleanBadge) payload.badge = cleanBadge;
   if (cleanImageUrl) payload.imageUrl = cleanImageUrl;
+  if (cleanVideoUrl) payload.videoUrl = cleanVideoUrl;
   if (cleanCtaLabel) payload.ctaLabel = cleanCtaLabel;
   if (cleanCtaUrl) payload.ctaUrl = cleanCtaUrl;
 
@@ -135,6 +147,8 @@ export async function adminSaveHomeAd(input: {
         ...payload,
         badge: cleanBadge,
         imageUrl: cleanImageUrl,
+        videoUrl: cleanVideoUrl,
+        mediaType: cleanMediaType,
         ctaLabel: cleanCtaLabel,
         ctaUrl: cleanCtaUrl,
       });

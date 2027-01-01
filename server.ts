@@ -610,20 +610,36 @@ const apkChunkUpload = multer({
 
 const assetUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 12 * 1024 * 1024 },
+  limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const allowed = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+    const allowed = new Set([
+      '.png',
+      '.jpg',
+      '.jpeg',
+      '.webp',
+      '.gif',
+      '.mp4',
+      '.webm',
+      '.ogg',
+      '.mov',
+      '.m4v',
+    ]);
     const ext = path.extname(file.originalname).toLowerCase();
-    const mimeOk = /^image\/(png|jpe?g|webp|gif)$/i.test(file.mimetype || '');
+    const mimeOk = /^((image\/(png|jpe?g|webp|gif))|(video\/(mp4|webm|ogg|quicktime|x-m4v)))$/i.test(
+      file.mimetype || ''
+    );
     if (!allowed.has(ext) && !mimeOk) {
-      cb(new Error('Only PNG, JPEG, WebP, or GIF images are permitted'));
+      cb(new Error('Only PNG, JPEG, WebP, GIF images or MP4, WebM, OGG, MOV videos are permitted'));
       return;
     }
     cb(null, true);
   },
 });
 
-function detectImageType(buf: Buffer): { ext: string; mime: string } | null {
+function detectMediaFileType(
+  buf: Buffer,
+  originalName?: string
+): { ext: string; mime: string; isVideo?: boolean } | null {
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
     return { ext: '.png', mime: 'image/png' };
   }
@@ -644,7 +660,29 @@ function detectImageType(buf: Buffer): { ext: string; mime: string } | null {
   ) {
     return { ext: '.gif', mime: 'image/gif' };
   }
+  if (buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buf.length >= 12 ? buf.subarray(8, 12).toString('ascii').toLowerCase() : '';
+    const isMov = brand.startsWith('qt');
+    return { ext: isMov ? '.mov' : '.mp4', mime: isMov ? 'video/quicktime' : 'video/mp4', isVideo: true };
+  }
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return { ext: '.webm', mime: 'video/webm', isVideo: true };
+  }
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'OggS') {
+    return { ext: '.ogg', mime: 'video/ogg', isVideo: true };
+  }
+  if (originalName) {
+    const ext = path.extname(originalName).toLowerCase();
+    if (ext === '.mp4' || ext === '.m4v') return { ext: '.mp4', mime: 'video/mp4', isVideo: true };
+    if (ext === '.webm') return { ext: '.webm', mime: 'video/webm', isVideo: true };
+    if (ext === '.ogg') return { ext: '.ogg', mime: 'video/ogg', isVideo: true };
+    if (ext === '.mov') return { ext: '.mov', mime: 'video/quicktime', isVideo: true };
+  }
   return null;
+}
+
+function detectImageType(buf: Buffer): { ext: string; mime: string } | null {
+  return detectMediaFileType(buf);
 }
 
 const sha256FileCache = new Map<string, { size: number; mtimeMs: number; hash: string }>();
@@ -3358,7 +3396,7 @@ function extractBearerToken(req: Request): string | undefined {
 
 function toMediaAssetDocId(fileName: string): string | null {
   const safeBase = path.basename(String(fileName || '').trim());
-  const stripped = safeBase.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
+  const stripped = safeBase.replace(/\.(png|jpg|jpeg|webp|gif|mp4|webm|ogg|mov|m4v)$/i, '');
   if (!/^asset-[a-zA-Z0-9_-]{4,120}$/.test(stripped)) return null;
   return stripped;
 }
@@ -3371,8 +3409,13 @@ function getAssetMimeFromExt(fileName: string): string {
     '.jpeg': 'image/jpeg',
     '.webp': 'image/webp',
     '.gif': 'image/gif',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.ogg': 'video/ogg',
+    '.mov': 'video/quicktime',
+    '.m4v': 'video/mp4',
   };
-  return mimeMap[ext] || 'image/png';
+  return mimeMap[ext] || 'application/octet-stream';
 }
 
 async function persistMediaAssetToFirestore(params: {
@@ -3632,15 +3675,15 @@ app.post('/api/assets/upload', uploadLimiter, requireAuth, (req: AuthedRequest, 
       res.status(400).json({ error: 'Image file is required' });
       return;
     }
-    const detected = detectImageType(file.buffer);
+    const detected = detectMediaFileType(file.buffer, file.originalname);
     if (!detected) {
-      res.status(400).json({ error: 'File contents do not match a valid PNG, JPEG, WebP, or GIF image' });
+      res.status(400).json({ error: 'File contents do not match a supported image or video format (PNG, JPEG, WebP, GIF, MP4, WebM, OGG, MOV)' });
       return;
     }
     const fileName = `asset-${crypto.randomUUID()}${detected.ext}`;
     const targetPath = resolveConfinedPath(ASSET_DIR, fileName);
     if (!targetPath) {
-      res.status(500).json({ error: 'Unable to store image asset' });
+      res.status(500).json({ error: 'Unable to store media asset' });
       return;
     }
     try {
@@ -3658,10 +3701,11 @@ app.post('/api/assets/upload', uploadLimiter, requireAuth, (req: AuthedRequest, 
         fileName,
         mime: detected.mime,
         sizeBytes: file.buffer.length,
+        isVideo: Boolean(detected.isVideo),
         persisted,
       });
     } catch {
-      res.status(500).json({ error: 'Failed to save uploaded image asset on server.' });
+      res.status(500).json({ error: 'Failed to save uploaded media asset on server.' });
     }
   });
 });
@@ -3951,17 +3995,62 @@ app.get('/api/assets/:fileName', async (req, res) => {
     return;
   }
 
-  const sendHeaders = (contentType: string) => {
-    res.setHeader('Content-Type', contentType);
+  const sendCommonHeaders = () => {
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Access-Control-Allow-Origin', '*');
+  };
+
+  const sendHeaders = (contentType: string) => {
+    sendCommonHeaders();
+    res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
   };
 
+  const handleRangeOrFullStream = (
+    fileSize: number,
+    mime: string,
+    streamCreator: (start: number, end: number) => NodeJS.ReadableStream,
+    fullSender: () => void
+  ) => {
+    sendCommonHeaders();
+    const range = req.headers.range;
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+
+      if (isNaN(start) || start >= fileSize || end >= fileSize || start > end) {
+        res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+        return;
+      }
+
+      const chunkSize = end - start + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Content-Length': chunkSize,
+        'Content-Type': mime,
+        'Cache-Control': 'public, max-age=604800, immutable',
+      });
+      streamCreator(start, end).pipe(res);
+      return;
+    }
+
+    sendHeaders(mime);
+    res.setHeader('Content-Length', fileSize);
+    fullSender();
+  };
+
   if (fs.existsSync(targetPath)) {
-    sendHeaders(getAssetMimeFromExt(targetPath));
-    fs.createReadStream(targetPath).pipe(res);
+    const mime = getAssetMimeFromExt(targetPath);
+    const stat = fs.statSync(targetPath);
+    handleRangeOrFullStream(
+      stat.size,
+      mime,
+      (start, end) => fs.createReadStream(targetPath, { start, end }),
+      () => fs.createReadStream(targetPath).pipe(res)
+    );
     return;
   }
 
@@ -3971,7 +4060,30 @@ app.get('/api/assets/:fileName', async (req, res) => {
     return;
   }
 
+  const bufferSize = hydrated.buffer.length;
+  sendCommonHeaders();
+  const range = req.headers.range;
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : bufferSize - 1;
+    if (isNaN(start) || start >= bufferSize || end >= bufferSize || start > end) {
+      res.status(416).setHeader('Content-Range', `bytes */${bufferSize}`).end();
+      return;
+    }
+    const chunkSize = end - start + 1;
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${bufferSize}`,
+      'Content-Length': chunkSize,
+      'Content-Type': hydrated.mime,
+      'Cache-Control': 'public, max-age=604800, immutable',
+    });
+    res.end(hydrated.buffer.subarray(start, end + 1));
+    return;
+  }
+
   sendHeaders(hydrated.mime);
+  res.setHeader('Content-Length', bufferSize);
   res.end(hydrated.buffer);
 });
 

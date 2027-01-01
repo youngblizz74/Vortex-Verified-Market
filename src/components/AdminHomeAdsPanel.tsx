@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, EyeOff, Megaphone, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Eye, EyeOff, Megaphone, Pencil, Plus, Trash2, Upload, Video, X } from 'lucide-react';
 import type { HomeAd } from '../types/marketplace';
 import {
   adminDeleteHomeAd,
@@ -27,6 +27,8 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
   const [description, setDescription] = useState('');
   const [badge, setBadge] = useState('Promo');
   const [imageUrl, setImageUrl] = useState('');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
   const [ctaLabel, setCtaLabel] = useState('');
   const [ctaUrl, setCtaUrl] = useState('');
   const [order, setOrder] = useState('1');
@@ -60,6 +62,8 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
     setDescription('');
     setBadge('Promo');
     setImageUrl('');
+    setVideoUrl('');
+    setMediaType('image');
     setCtaLabel('');
     setCtaUrl('');
     setOrder(String(ads.length + 1));
@@ -73,6 +77,8 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
     setDescription(ad.description);
     setBadge(ad.badge || '');
     setImageUrl(ad.imageUrl || '');
+    setVideoUrl(ad.videoUrl || '');
+    setMediaType(ad.mediaType || (ad.videoUrl ? 'video' : 'image'));
     setCtaLabel(ad.ctaLabel || '');
     setCtaUrl(ad.ctaUrl || '');
     setOrder(String(ad.order ?? 1));
@@ -93,7 +99,9 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
         title,
         description,
         badge,
-        imageUrl,
+        imageUrl: imageUrl.trim() || undefined,
+        videoUrl: mediaType === 'video' ? videoUrl.trim() : undefined,
+        mediaType,
         ctaLabel,
         ctaUrl,
         order: Number(order) || 0,
@@ -208,10 +216,69 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
           />
         </label>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
+        {/* Media Selector: Image vs Video */}
+        <div className="space-y-3 p-4 rounded-xl bg-[#0D0F13] border border-white/10">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <span className="text-xs font-medium text-[#9CA3AF] flex items-center gap-1.5">
+              {mediaType === 'video' ? <Video className="w-4 h-4 text-[#10B981]" /> : <Megaphone className="w-4 h-4 text-[#10B981]" />}
+              Media Type:
+            </span>
+            <div className="inline-flex p-1 bg-[#171A22] rounded-xl border border-white/10 text-xs">
+              <button
+                type="button"
+                onClick={() => setMediaType('image')}
+                className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                  mediaType === 'image'
+                    ? 'bg-[#10B981]/20 text-[#34D399] border border-[#10B981]/40'
+                    : 'text-[#9CA3AF] hover:text-white'
+                }`}
+              >
+                Picha (Image)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaType('video')}
+                className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                  mediaType === 'video'
+                    ? 'bg-[#10B981]/20 text-[#34D399] border border-[#10B981]/40'
+                    : 'text-[#9CA3AF] hover:text-white'
+                }`}
+              >
+                Video (MP4 / WebM)
+              </button>
+            </div>
+          </div>
+
+          {mediaType === 'video' && (
+            <div className="space-y-2 pt-2 border-t border-white/5">
+              <label className="block text-xs text-[#9CA3AF]">
+                Video URL (Direct link au /api/assets/...)
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={videoUrl}
+                  onChange={(e) => setVideoUrl(e.target.value)}
+                  placeholder="https://.../video.mp4 au /api/assets/asset-xxx.mp4"
+                  className="mt-1.5 w-full bg-[#171A22] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-[#F3F4F6] placeholder:text-[#6B7280] outline-none focus:border-[#10B981]/50"
+                />
+              </label>
+              {videoUrl && (
+                <div className="p-2 rounded-xl bg-[#171A22] border border-white/10 space-y-1">
+                  <p className="text-[11px] text-[#34D399] font-medium">Video Preview:</p>
+                  <video
+                    src={videoUrl}
+                    controls
+                    playsInline
+                    className="max-h-40 w-full rounded-lg bg-black object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-2 pt-2 border-t border-white/5">
             <label className="block text-xs text-[#9CA3AF]">
-              Banner / Thumbnail Image (Gallery au URL)
+              {mediaType === 'video' ? 'Poster / Thumbnail Image (Hiari)' : 'Banner / Thumbnail Image (Gallery au URL)'}
               <div className="mt-1.5 flex items-center gap-2">
                 <input
                   type="text"
@@ -219,7 +286,7 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
                   value={imageUrl}
                   onChange={(e) => setImageUrl(e.target.value)}
                   placeholder="https://example.com/banner.jpg"
-                  className="flex-1 min-w-0 bg-[#0D0F13] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-[#F3F4F6] placeholder:text-[#6B7280] outline-none focus:border-[#10B981]/50"
+                  className="flex-1 min-w-0 bg-[#171A22] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-[#F3F4F6] placeholder:text-[#6B7280] outline-none focus:border-[#10B981]/50"
                 />
                 <button
                   type="button"
@@ -232,7 +299,7 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
               </div>
             </label>
             {imageUrl && (
-              <div className="flex items-center gap-3 p-2 rounded-xl bg-[#0D0F13] border border-white/10">
+              <div className="flex items-center gap-3 p-2 rounded-xl bg-[#171A22] border border-white/10">
                 {bannerBroken ? (
                   <span className="text-[11px] text-amber-300">Picha haikupakia — tumia Gallery kuvuta link.</span>
                 ) : (
@@ -248,6 +315,7 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
               </div>
             )}
           </div>
+        </div>
 
           <label className="block text-xs text-[#9CA3AF]">
             Display Order (lower shows first)
@@ -260,7 +328,6 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
               className="mt-1.5 w-full bg-[#0D0F13] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-[#F3F4F6] outline-none focus:border-[#10B981]/50 font-mono-nums"
             />
           </label>
-        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <label className="block text-xs text-[#9CA3AF]">
@@ -343,13 +410,29 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
                 className="p-4 sm:p-5 bg-[#171A22] border border-white/[0.08] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="flex items-start gap-3.5 min-w-0">
-                  {ad.imageUrl && isSafeUrl(ad.imageUrl) && (
+                  {ad.videoUrl ? (
+                    <div className="relative w-20 h-14 rounded-xl overflow-hidden bg-black border border-white/10 shrink-0 flex items-center justify-center">
+                      <video
+                        src={ad.videoUrl}
+                        muted
+                        playsInline
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                        <Video className="w-4 h-4 text-[#10B981]" />
+                      </div>
+                    </div>
+                  ) : ad.imageUrl && isSafeUrl(ad.imageUrl) ? (
                     <img
                       src={ad.imageUrl}
                       alt={ad.title}
                       referrerPolicy="no-referrer"
                       className="w-20 h-14 rounded-xl object-cover bg-[#0D0F13] border border-white/10 shrink-0"
                     />
+                  ) : (
+                    <div className="w-20 h-14 rounded-xl bg-[#0D0F13] border border-white/10 flex items-center justify-center text-[#9CA3AF] shrink-0">
+                      <Megaphone className="w-5 h-5 text-[#10B981]" />
+                    </div>
                   )}
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -365,6 +448,12 @@ export function AdminHomeAdsPanel({ onAdsChanged }: AdminHomeAdsPanelProps) {
                       >
                         {ad.active ? 'Active' : 'Hidden'}
                       </span>
+                      {Boolean(ad.videoUrl || ad.mediaType === 'video') && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-bold border border-emerald-500/30">
+                          <Video className="w-2.5 h-2.5" />
+                          VIDEO
+                        </span>
+                      )}
                       {ad.badge && (
                         <span className="text-[10px] text-amber-300 uppercase tracking-wider">
                           {ad.badge}

@@ -20,9 +20,10 @@ import {
   Radio,
   Clock,
   Sparkles,
+  Video,
 } from 'lucide-react';
 import type { HomeAd, NotificationItem, NotificationKind, UserPrivate } from '../../types/marketplace';
-import { uploadImageAsset } from '../../lib/api';
+import { uploadImageAsset, uploadMediaAsset } from '../../lib/api';
 import { createNotification, deleteNotificationRecord } from '../../lib/marketplaceService';
 import { formatDate } from '../../lib/format';
 import { CustomSelect } from './CustomSelect';
@@ -48,7 +49,8 @@ export function AdminAdsTab({
   // Main view switcher: Ads vs Notifications
   const [subTab, setSubTab] = useState<'ads' | 'notifications'>('ads');
 
-  // Ad Form State
+  // Ad Form State (Image vs Video)
+  const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
   const [imageMode, setImageMode] = useState<'upload' | 'link'>('upload');
   const [imageUrl, setImageUrl] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -57,6 +59,14 @@ export function AdminAdsTab({
   const [showImagePicker, setShowImagePicker] = useState(false);
   const [previewBroken, setPreviewBroken] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Video Ad State
+  const [videoMode, setVideoMode] = useState<'upload' | 'link'>('upload');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [videoUploadError, setVideoUploadError] = useState('');
+  const [uploadedVideoName, setUploadedVideoName] = useState('');
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     setPreviewBroken(false);
@@ -112,6 +122,34 @@ export function AdminAdsTab({
     }
   };
 
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|ogg|mov|m4v)$/i.test(file.name);
+    if (!isVideo) {
+      setVideoUploadError('Tafadhali chagua faili halisi la video (MP4, WebM, OGG, au MOV).');
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setVideoUploadError('Ukubwa wa video haupaswi kuzidi MB 50.');
+      return;
+    }
+
+    setUploadingVideo(true);
+    setVideoUploadError('');
+    setAdError('');
+    try {
+      const res = await uploadMediaAsset(file);
+      setVideoUrl(res.url);
+      setUploadedVideoName(file.name);
+    } catch (err) {
+      setVideoUploadError(err instanceof Error ? err.message : 'Kushindwa kupakia video kutoka kifaa.');
+    } finally {
+      setUploadingVideo(false);
+    }
+  };
+
   const handleClearImage = () => {
     setImageUrl('');
     setUploadedFileName('');
@@ -120,9 +158,27 @@ export function AdminAdsTab({
     }
   };
 
+  const handleClearVideo = () => {
+    setVideoUrl('');
+    setUploadedVideoName('');
+    if (videoInputRef.current) {
+      videoInputRef.current.value = '';
+    }
+  };
+
   const handleAdSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adTitle.trim() || !imageUrl.trim()) return;
+    if (!adTitle.trim()) return;
+
+    if (mediaType === 'image' && !imageUrl.trim()) {
+      setAdError('Tafadhali weka au pakia picha ya tangazo.');
+      return;
+    }
+    if (mediaType === 'video' && !videoUrl.trim()) {
+      setAdError('Tafadhali pakia video kutoka kwenye kifaa au weka video link (URL).');
+      return;
+    }
+
     setSubmittingAd(true);
     setAdError('');
     try {
@@ -130,7 +186,9 @@ export function AdminAdsTab({
       await onAddAd({
         title: adTitle.trim(),
         description: adDescription.trim(),
-        imageUrl: imageUrl.trim(),
+        mediaType,
+        imageUrl: imageUrl.trim() || undefined,
+        videoUrl: mediaType === 'video' ? videoUrl.trim() : undefined,
         ctaUrl: cleanTargetId ? `/app/${cleanTargetId}` : '',
         ctaLabel: cleanTargetId
           ? adType === 'free'
@@ -146,9 +204,14 @@ export function AdminAdsTab({
       setAdDescription('');
       setImageUrl('');
       setUploadedFileName('');
+      setVideoUrl('');
+      setUploadedVideoName('');
       setTargetAppId('');
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
+      }
+      if (videoInputRef.current) {
+        videoInputRef.current.value = '';
       }
       setTimeout(() => setAdSuccess(''), 2500);
     } catch (err) {
@@ -322,113 +385,312 @@ export function AdminAdsTab({
                 Create New Advertisement Campaign
               </h3>
 
-              {/* Dual Image Input Section (Upload File OR Image Link) */}
-              <div className="space-y-2.5 p-4 rounded-xl bg-[#1C2029]/80 border border-white/10">
+              {/* Media Type Selector: Image vs Video */}
+              <div className="space-y-3 p-4 rounded-xl bg-[#1C2029]/80 border border-white/10">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <label className="text-xs font-semibold text-white flex items-center gap-1.5">
-                    <ImageIcon className="w-4 h-4 text-amber-400" />
-                    Ad Banner Image (Njia ya Picha)
-                  </label>
+                  <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                    {mediaType === 'video' ? (
+                      <Video className="w-4 h-4 text-emerald-400" />
+                    ) : (
+                      <ImageIcon className="w-4 h-4 text-amber-400" />
+                    )}
+                    Aina ya Media (Image au Video)
+                  </span>
 
-                  {/* Segmented control: Upload vs Link */}
                   <div className="inline-flex p-1 bg-black/40 rounded-xl border border-white/10 text-xs">
                     <button
                       type="button"
-                      onClick={() => setImageMode('upload')}
+                      onClick={() => setMediaType('image')}
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium transition-colors ${
-                        imageMode === 'upload'
-                          ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                        mediaType === 'image'
+                          ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40 shadow-sm'
                           : 'text-[#9CA3AF] hover:text-white'
                       }`}
                     >
-                      <Upload className="w-3.5 h-3.5" />
-                      Upload Image
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      Picha (Image)
                     </button>
                     <button
                       type="button"
-                      onClick={() => setImageMode('link')}
+                      onClick={() => setMediaType('video')}
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium transition-colors ${
-                        imageMode === 'link'
-                          ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                        mediaType === 'video'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
                           : 'text-[#9CA3AF] hover:text-white'
                       }`}
                     >
-                      <LinkIcon className="w-3.5 h-3.5" />
-                      Image Link (URL)
+                      <Video className="w-3.5 h-3.5 text-emerald-400" />
+                      Video (MP4 / WebM)
                     </button>
                   </div>
                 </div>
 
-                {/* Upload Area */}
-                {imageMode === 'upload' ? (
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowImagePicker(true)}
-                      className="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-amber-400/50 rounded-xl p-5 cursor-pointer bg-white/[0.02] hover:bg-white/[0.04] transition-colors text-center space-y-1.5"
-                    >
-                      <Upload className="w-6 h-6 text-amber-400" />
-                      <p className="text-xs font-medium text-white">
-                        {imageUrl ? 'Badilisha Picha ya Tangazo (Gallery / URL)' : 'Bofya hapa kufungua Gallery au Kuvuta Link'}
-                      </p>
-                      <p className="text-[11px] text-[#9CA3AF]">PNG, JPG, WebP, GIF · hadi MB 12</p>
-                    </button>
-                    {uploadError && <p className="text-xs text-red-400 font-medium">{uploadError}</p>}
-                  </div>
-                ) : (
-                  /* Link Input */
-                  <div className="space-y-1">
+                {/* --- VIDEO MEDIA SECTION --- */}
+                {mediaType === 'video' && (
+                  <div className="space-y-3 pt-2 border-t border-white/10">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <label className="text-xs font-medium text-[#9CA3AF]">
+                        Chagua Chanzo cha Video:
+                      </label>
+                      <div className="inline-flex p-1 bg-black/40 rounded-xl border border-white/10 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setVideoMode('upload')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium transition-colors ${
+                            videoMode === 'upload'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              : 'text-[#9CA3AF] hover:text-white'
+                          }`}
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          Kutoka Kwenye Kifaa (Upload)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVideoMode('link')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium transition-colors ${
+                            videoMode === 'link'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              : 'text-[#9CA3AF] hover:text-white'
+                          }`}
+                        >
+                          <LinkIcon className="w-3.5 h-3.5" />
+                          Video Link (URL)
+                        </button>
+                      </div>
+                    </div>
+
                     <input
-                      type="text"
-                      value={imageUrl}
-                      onChange={(e) => {
-                        setImageUrl(e.target.value);
-                        setUploadedFileName('');
-                      }}
-                      placeholder="https://images.unsplash.com/... au /api/assets/..."
-                      className="w-full px-4 py-2.5 rounded-xl bg-black/40 border border-white/10 text-white text-sm focus:border-amber-400 outline-none"
+                      type="file"
+                      ref={videoInputRef}
+                      onChange={handleVideoUpload}
+                      accept="video/mp4,video/webm,video/ogg,video/quicktime,.mp4,.webm,.ogg,.mov,.m4v"
+                      className="hidden"
                     />
-                    <p className="text-[10px] text-[#9CA3AF]">
-                      Ingiza link ya picha inayopatikana moja kwa moja (https://)
-                    </p>
+
+                    {videoMode === 'upload' ? (
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          disabled={uploadingVideo}
+                          onClick={() => videoInputRef.current?.click()}
+                          className="w-full flex flex-col items-center justify-center border-2 border-dashed border-emerald-500/30 hover:border-emerald-400 rounded-xl p-5 cursor-pointer bg-emerald-500/[0.03] hover:bg-emerald-500/[0.06] transition-colors text-center space-y-2"
+                        >
+                          {uploadingVideo ? (
+                            <Loader2 className="w-7 h-7 text-emerald-400 animate-spin" />
+                          ) : (
+                            <Video className="w-7 h-7 text-emerald-400" />
+                          )}
+                          <p className="text-xs font-semibold text-white">
+                            {uploadingVideo
+                              ? 'Inapakia video kwenye seva… Tafadhali subiri'
+                              : videoUrl
+                              ? 'Badilisha Video ya Tangazo'
+                              : 'Bofya hapa kuchagua video kutoka kwenye simu au kompyuta yako'}
+                          </p>
+                          <p className="text-[11px] text-[#9CA3AF]">
+                            MP4, WebM, OGG, MOV · Hadi ukubwa wa MB 50
+                          </p>
+                        </button>
+                        {videoUploadError && (
+                          <p className="text-xs text-red-400 font-medium">{videoUploadError}</p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <input
+                          type="text"
+                          value={videoUrl}
+                          onChange={(e) => {
+                            setVideoUrl(e.target.value);
+                            setUploadedVideoName('');
+                          }}
+                          placeholder="https://.../movie.mp4 au /api/assets/..."
+                          className="w-full px-4 py-2.5 rounded-xl bg-black/40 border border-white/10 text-white text-sm focus:border-emerald-500 outline-none"
+                        />
+                        <p className="text-[10px] text-[#9CA3AF]">
+                          Weka link ya video inayopatikana moja kwa moja (.mp4 au .webm)
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Live Video Preview Player */}
+                    {videoUrl && (
+                      <div className="space-y-2 p-3 rounded-xl bg-black/50 border border-emerald-500/30">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                            <FileCheck className="w-4 h-4 text-emerald-400" />
+                            Live Video Preview:
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleClearVideo}
+                            className="p-1.5 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 transition-colors shrink-0 text-xs inline-flex items-center gap-1"
+                            title="Ondoa video"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Ondoa Video</span>
+                          </button>
+                        </div>
+                        <video
+                          src={videoUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full max-h-56 rounded-lg bg-black border border-white/10 object-contain"
+                        />
+                        <p className="text-[11px] text-[#9CA3AF] truncate font-mono">
+                          {uploadedVideoName || videoUrl}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Optional Poster Image for Video */}
+                    <div className="pt-2 border-t border-white/5 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-[#9CA3AF]">
+                          Picha ya Jalada / Thumbnail (Poster hiari):
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowImagePicker(true)}
+                          className="text-[11px] text-amber-400 hover:underline"
+                        >
+                          Fungua Gallery
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={imageUrl}
+                          onChange={(e) => setImageUrl(e.target.value)}
+                          placeholder="Optional: https://... au bofya Fungua Gallery"
+                          className="w-full px-3 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-xs outline-none"
+                        />
+                        {imageUrl && (
+                          <button
+                            type="button"
+                            onClick={handleClearImage}
+                            className="p-1.5 rounded-lg bg-red-500/15 text-red-400 shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 )}
 
-                {/* Live Banner Preview */}
-                {imageUrl && (
-                  <div className={`pt-2 flex items-center justify-between gap-3 p-3 rounded-xl bg-black/40 border ${previewBroken ? 'border-amber-500/40' : 'border-emerald-500/30'}`}>
-                    <div className="flex items-center gap-3 min-w-0">
-                      {previewBroken ? (
-                        <div className="w-16 h-12 rounded-lg border border-amber-500/35 bg-amber-500/10 flex items-center justify-center text-[10px] text-amber-300 shrink-0 text-center px-1">
-                          Imeshindwa
-                        </div>
-                      ) : (
-                        <img
-                          src={imageUrl}
-                          alt="Preview"
-                          referrerPolicy="no-referrer"
-                          className="w-16 h-12 object-cover rounded-lg border border-white/10 shrink-0"
-                          onError={() => setPreviewBroken(true)}
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <p className={`text-xs font-bold flex items-center gap-1 ${previewBroken ? 'text-amber-300' : 'text-emerald-400'}`}>
-                          <FileCheck className="w-3.5 h-3.5" />
-                          {previewBroken ? 'Picha haikupakia — tumia Gallery/Vuta URL' : 'Picha Imehakikiwa'}
-                        </p>
-                        <p className="text-[11px] text-[#9CA3AF] truncate max-w-xs font-mono">
-                          {uploadedFileName || imageUrl}
-                        </p>
+                {/* --- IMAGE MEDIA SECTION --- */}
+                {mediaType === 'image' && (
+                  <div className="space-y-2.5 pt-2 border-t border-white/10">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <label className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        <ImageIcon className="w-4 h-4 text-amber-400" />
+                        Ad Banner Image (Njia ya Picha)
+                      </label>
+
+                      {/* Segmented control: Upload vs Link */}
+                      <div className="inline-flex p-1 bg-black/40 rounded-xl border border-white/10 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setImageMode('upload')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium transition-colors ${
+                            imageMode === 'upload'
+                              ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                              : 'text-[#9CA3AF] hover:text-white'
+                          }`}
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          Upload Image
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setImageMode('link')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium transition-colors ${
+                            imageMode === 'link'
+                              ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                              : 'text-[#9CA3AF] hover:text-white'
+                          }`}
+                        >
+                          <LinkIcon className="w-3.5 h-3.5" />
+                          Image Link (URL)
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleClearImage}
-                      className="p-1.5 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 transition-colors shrink-0"
-                      title="Ondoa picha"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+
+                    {/* Upload Area */}
+                    {imageMode === 'upload' ? (
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowImagePicker(true)}
+                          className="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-amber-400/50 rounded-xl p-5 cursor-pointer bg-white/[0.02] hover:bg-white/[0.04] transition-colors text-center space-y-1.5"
+                        >
+                          <Upload className="w-6 h-6 text-amber-400" />
+                          <p className="text-xs font-medium text-white">
+                            {imageUrl ? 'Badilisha Picha ya Tangazo (Gallery / URL)' : 'Bofya hapa kufungua Gallery au Kuvuta Link'}
+                          </p>
+                          <p className="text-[11px] text-[#9CA3AF]">PNG, JPG, WebP, GIF · hadi MB 12</p>
+                        </button>
+                        {uploadError && <p className="text-xs text-red-400 font-medium">{uploadError}</p>}
+                      </div>
+                    ) : (
+                      /* Link Input */
+                      <div className="space-y-1">
+                        <input
+                          type="text"
+                          value={imageUrl}
+                          onChange={(e) => {
+                            setImageUrl(e.target.value);
+                            setUploadedFileName('');
+                          }}
+                          placeholder="https://images.unsplash.com/... au /api/assets/..."
+                          className="w-full px-4 py-2.5 rounded-xl bg-black/40 border border-white/10 text-white text-sm focus:border-amber-400 outline-none"
+                        />
+                        <p className="text-[10px] text-[#9CA3AF]">
+                          Ingiza link ya picha inayopatikana moja kwa moja (https://)
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Live Banner Preview */}
+                    {imageUrl && (
+                      <div className={`pt-2 flex items-center justify-between gap-3 p-3 rounded-xl bg-black/40 border ${previewBroken ? 'border-amber-500/40' : 'border-emerald-500/30'}`}>
+                        <div className="flex items-center gap-3 min-w-0">
+                          {previewBroken ? (
+                            <div className="w-16 h-12 rounded-lg border border-amber-500/35 bg-amber-500/10 flex items-center justify-center text-[10px] text-amber-300 shrink-0 text-center px-1">
+                              Imeshindwa
+                            </div>
+                          ) : (
+                            <img
+                              src={imageUrl}
+                              alt="Preview"
+                              referrerPolicy="no-referrer"
+                              className="w-16 h-12 object-cover rounded-lg border border-white/10 shrink-0"
+                              onError={() => setPreviewBroken(true)}
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className={`text-xs font-bold flex items-center gap-1 ${previewBroken ? 'text-amber-300' : 'text-emerald-400'}`}>
+                              <FileCheck className="w-3.5 h-3.5" />
+                              {previewBroken ? 'Picha haikupakia — tumia Gallery/Vuta URL' : 'Picha Imehakikiwa'}
+                            </p>
+                            <p className="text-[11px] text-[#9CA3AF] truncate max-w-xs font-mono">
+                              {uploadedFileName || imageUrl}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleClearImage}
+                          className="p-1.5 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 transition-colors shrink-0"
+                          title="Ondoa picha"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -525,7 +787,7 @@ export function AdminAdsTab({
               <div className="flex justify-start pt-2">
                 <button
                   type="submit"
-                  disabled={submittingAd || !imageUrl}
+                  disabled={submittingAd || (mediaType === 'image' ? !imageUrl : !videoUrl)}
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#0D0F13] text-xs font-bold transition-colors shadow-lg"
                 >
                   {submittingAd ? (
@@ -554,12 +816,28 @@ export function AdminAdsTab({
                     className="p-4 rounded-xl bg-[#1C2029] border border-white/10 flex items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
-                      {ad.imageUrl && (
+                      {ad.videoUrl ? (
+                        <div className="relative w-16 h-12 rounded-lg overflow-hidden bg-black border border-emerald-500/30 shrink-0">
+                          <video
+                            src={ad.videoUrl}
+                            muted
+                            playsInline
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                            <Video className="w-4 h-4 text-emerald-400" />
+                          </div>
+                        </div>
+                      ) : ad.imageUrl ? (
                         <img
                           src={ad.imageUrl}
                           alt={ad.title}
                           className="w-16 h-12 rounded-lg object-cover border border-white/10 shrink-0"
                         />
+                      ) : (
+                        <div className="w-16 h-12 rounded-lg bg-black/40 border border-white/10 flex items-center justify-center text-amber-400 shrink-0">
+                          <Megaphone className="w-5 h-5" />
+                        </div>
                       )}
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -567,6 +845,12 @@ export function AdminAdsTab({
                           <span className="px-2 py-0.5 rounded bg-amber-400/15 text-amber-400 text-[9px] font-bold">
                             {ad.badge || 'PROMO'}
                           </span>
+                          {Boolean(ad.videoUrl || ad.mediaType === 'video') && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-bold border border-emerald-500/30">
+                              <Video className="w-2.5 h-2.5" />
+                              VIDEO
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-[#9CA3AF] truncate mt-0.5">{ad.description}</p>
                       </div>
