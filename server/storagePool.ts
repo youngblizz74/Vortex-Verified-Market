@@ -190,7 +190,8 @@ export function loadStoragePoolNodes(): StoragePoolNode[] {
   const warnings: string[] = [];
 
   const pushNode = (candidate: Partial<StoragePoolNode>, idx: number) => {
-    const bucket = String(candidate.bucket || '').trim();
+    const rawBucket = String(candidate.bucket || '').trim();
+    const bucket = rawBucket.toLowerCase();
     const endpoint = normalizeEndpoint(String(candidate.endpoint || ''), bucket);
     const accessKeyId = String(candidate.accessKeyId || '').trim();
     const secretAccessKey = String(candidate.secretAccessKey || '').trim();
@@ -302,25 +303,67 @@ export function loadStoragePoolNodes(): StoragePoolNode[] {
     }
   }
 
-  // Option 2: Numbered env vars STORAGE_NODE_1_* .. STORAGE_NODE_20_*
-  for (let i = 1; i <= 20; i += 1) {
-    const p = `STORAGE_NODE_${i}_`;
-    const endpoint = cleanEnv(process.env[`${p}ENDPOINT`]);
-    const bucket = cleanEnv(process.env[`${p}BUCKET`]);
-    const accessKeyId = cleanEnv(process.env[`${p}ACCESS_KEY_ID`]);
-    const secretAccessKey = cleanEnv(process.env[`${p}SECRET_ACCESS_KEY`]);
+  // Option 2: Numbered env vars (supports NODE_1_*, STORAGE_NODE_1_*, R2_NODE_1_*, etc.)
+  // Automatically discovers any NODE_n (e.g. NODE_3_ENDPOINT, NODE_3_BUCKET, etc.) and auto-expands
+  const discoveredIndices = new Set<number>();
+  for (let i = 1; i <= 30; i += 1) {
+    discoveredIndices.add(i);
+  }
+  for (const k of Object.keys(process.env)) {
+    const m = k.match(/^(?:STORAGE_NODE|NODE|R2_NODE|R2|STORAGE_PROJECT|PROJECT)_?(\d+)_/i);
+    if (m) {
+      const num = parseInt(m[1], 10);
+      if (Number.isFinite(num) && num > 0 && num <= 100) {
+        discoveredIndices.add(num);
+      }
+    }
+  }
+
+  const sortedIndices = Array.from(discoveredIndices).sort((a, b) => a - b);
+
+  for (const i of sortedIndices) {
+    const prefixes = [
+      `STORAGE_NODE_${i}_`,
+      `NODE_${i}_`,
+      `R2_NODE_${i}_`,
+      `R2_${i}_`,
+      `STORAGE_PROJECT_${i}_`,
+      `PROJECT_${i}_`,
+    ];
+
+    const getVal = (...suffixes: string[]) => {
+      for (const p of prefixes) {
+        for (const s of suffixes) {
+          const v = cleanEnv(process.env[`${p}${s}`]);
+          if (v) return v;
+        }
+      }
+      return '';
+    };
+
+    const endpoint = getVal('ENDPOINT', 'URL', 'HOST', 'S3_ENDPOINT');
+    const bucket = getVal('BUCKET', 'BUCKET_NAME', 'BUCKETNAME');
+    const accessKeyId = getVal('ACCESS_KEY_ID', 'ACCESS_KEY', 'KEY_ID', 'KEYID', 'ACCESSKEYID');
+    const secretAccessKey = getVal('SECRET_ACCESS_KEY', 'SECRET_KEY', 'SECRET', 'SECRETACCESSKEY');
     if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) continue;
-    const maxGb = Number(cleanEnv(process.env[`${p}MAX_GB`]));
+
+    const maxGbRaw = getVal('MAX_GB', 'MAXGB', 'CAPACITY_GB', 'MAX_BYTES');
+    const maxGb = Number(maxGbRaw);
+    const label = getVal('LABEL', 'NAME', 'TITLE');
+    const id = getVal('ID');
+    const region = getVal('REGION', 'S3_REGION');
+    const prefix = getVal('PREFIX', 'FOLDER');
+
     pushNode(
       {
-        id: cleanEnv(process.env[`${p}ID`]) || `n${i}`,
-        label: cleanEnv(process.env[`${p}LABEL`]) || `Storage Project ${i}`,
+        id: id || `n${i}`,
+        label: label || `Storage Project ${i}`,
         endpoint,
-        region: cleanEnv(process.env[`${p}REGION`]) || 'auto',
+        region: region || 'auto',
         bucket,
         accessKeyId,
         secretAccessKey,
-        prefix: cleanEnv(process.env[`${p}PREFIX`]) || 'apks',
+        prefix: prefix || 'apks',
         maxBytes:
           Number.isFinite(maxGb) && maxGb > 0
             ? maxGb * 1024 * 1024 * 1024
@@ -328,6 +371,41 @@ export function loadStoragePoolNodes(): StoragePoolNode[] {
       },
       nodes.length
     );
+  }
+
+  // Fallback: unnumbered R2_* or STORAGE_* credentials if no numbered nodes were configured
+  if (nodes.length === 0) {
+    const unnumberedPrefixes = ['R2_', 'STORAGE_NODE_', 'STORAGE_', 'S3_'];
+    const getUnnumberedVal = (...suffixes: string[]) => {
+      for (const p of unnumberedPrefixes) {
+        for (const s of suffixes) {
+          const v = cleanEnv(process.env[`${p}${s}`]);
+          if (v) return v;
+        }
+      }
+      return '';
+    };
+
+    const endpoint = getUnnumberedVal('ENDPOINT', 'URL', 'HOST');
+    const bucket = getUnnumberedVal('BUCKET', 'BUCKET_NAME');
+    const accessKeyId = getUnnumberedVal('ACCESS_KEY_ID', 'ACCESS_KEY', 'KEY_ID');
+    const secretAccessKey = getUnnumberedVal('SECRET_ACCESS_KEY', 'SECRET_KEY', 'SECRET');
+    if (endpoint && bucket && accessKeyId && secretAccessKey) {
+      pushNode(
+        {
+          id: 'n1',
+          label: getUnnumberedVal('LABEL') || 'Cloudflare R2 Primary',
+          endpoint,
+          region: getUnnumberedVal('REGION') || 'auto',
+          bucket,
+          accessKeyId,
+          secretAccessKey,
+          prefix: getUnnumberedVal('PREFIX') || 'apks',
+          maxBytes: DEFAULT_NODE_MAX_BYTES,
+        },
+        0
+      );
+    }
   }
 
   lastLoadWarnings = warnings;
@@ -600,14 +678,10 @@ export async function getStoragePoolSummary(forceRefresh = false): Promise<Stora
 
   const statsList = await Promise.all(nodes.map((n) => fetchSingleNodeStats(n)));
   const healthyNodeCount = statsList.filter((s) => s.healthy).length;
-  const seenBuckets = new Set<string>();
   let combinedCapacityBytes = 0;
   let combinedUsedBytes = 0;
   let totalObjectCount = 0;
   for (const s of statsList) {
-    const bucketKey = `${s.endpointHost.toLowerCase()}|${s.bucket.toLowerCase()}|${s.prefix.toLowerCase()}`;
-    if (seenBuckets.has(bucketKey)) continue;
-    seenBuckets.add(bucketKey);
     combinedCapacityBytes += s.maxBytes;
     combinedUsedBytes += s.usedBytes;
     totalObjectCount += s.objectCount;
