@@ -20,7 +20,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { auth, signInWithGoogleSmart } from '../lib/firebase';
-import { ensureUserDocuments } from '../lib/marketplaceService';
+import { buildProvisionalUserProfile, ensureUserDocuments } from '../lib/marketplaceService';
 import { formatFriendlyAuthError } from '../lib/adminOtpService';
 import type { LegalPageKey, UserPrivate } from '../types/marketplace';
 
@@ -57,13 +57,10 @@ export function UserAuthGate({
       const { credential, redirected } = await signInWithGoogleSmart(auth);
       const targetUser = credential?.user || auth.currentUser;
       if (!redirected && targetUser) {
-        let profile: UserPrivate | undefined;
-        try {
-          profile = await ensureUserDocuments(targetUser);
-        } catch (docErr) {
+        onSuccess(targetUser, buildProvisionalUserProfile(targetUser));
+        void ensureUserDocuments(targetUser).catch((docErr) => {
           console.warn('ensureUserDocuments warning:', docErr);
-        }
-        onSuccess(targetUser, profile);
+        });
       }
     } catch (err) {
       setError(formatFriendlyAuthError(err, 'market'));
@@ -106,31 +103,29 @@ export function UserAuthGate({
       }
 
       if (mode === 'signup') {
+        const cleanName = name.trim().slice(0, 80);
         const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
-        try {
-          await updateProfile(cred.user, { displayName: name.trim() });
-        } catch (updateErr) {
-          console.warn('updateProfile displayName failed:', updateErr);
-        }
-        let profile: UserPrivate | undefined;
-        try {
-          profile = await ensureUserDocuments(cred.user);
-        } catch (docErr) {
-          console.warn('ensureUserDocuments warning on signup:', docErr);
-        }
-        onSuccess(cred.user, profile);
+        const provisional = buildProvisionalUserProfile(cred.user, cleanName);
+        onSuccess(cred.user, provisional);
+        void (async () => {
+          if (cleanName) {
+            await updateProfile(cred.user, { displayName: cleanName }).catch((updateErr) => {
+              console.warn('updateProfile displayName failed:', updateErr);
+            });
+          }
+          await ensureUserDocuments(cred.user).catch((docErr) => {
+            console.warn('ensureUserDocuments warning on signup:', docErr);
+          });
+        })();
         return;
       }
 
       // mode === 'signin'
       const cred = await signInWithEmailAndPassword(auth, trimmedEmail, password);
-      let profile: UserPrivate | undefined;
-      try {
-        profile = await ensureUserDocuments(cred.user);
-      } catch (docErr) {
+      onSuccess(cred.user, buildProvisionalUserProfile(cred.user));
+      void ensureUserDocuments(cred.user).catch((docErr) => {
         console.warn('ensureUserDocuments warning on signin:', docErr);
-      }
-      onSuccess(cred.user, profile);
+      });
     } catch (err) {
       setError(formatFriendlyAuthError(err, 'market'));
     } finally {

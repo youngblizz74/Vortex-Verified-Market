@@ -309,14 +309,35 @@ export default function AdminApp() {
         return;
       }
       try {
-        let profile: UserPrivate;
-        try {
-          profile = await ensureUserDocuments(fbUser);
-        } catch (docErr) {
+        const verifyAdminPromise = (async (): Promise<boolean> => {
+          try {
+            const idToken = await fbUser.getIdToken();
+            const verifyRes = await fetch('/api/admin/auth/verify', {
+              method: 'GET',
+              headers: { Authorization: `Bearer ${idToken}` },
+              cache: 'no-store',
+            });
+            if (verifyRes.ok) {
+              const verifyData = (await verifyRes.json()) as { authorized?: boolean };
+              return verifyData?.authorized === true;
+            }
+            const errBody = (await verifyRes.json().catch(() => ({}))) as { error?: string };
+            if (errBody?.error) {
+              setAuthError(errBody.error);
+            }
+            return false;
+          } catch (verifyErr) {
+            console.error('Server admin verification error:', verifyErr);
+            setAuthError('Unable to verify administrator permissions with server. Please try again.');
+            return false;
+          }
+        })();
+
+        const ensureProfilePromise = ensureUserDocuments(fbUser).catch((docErr): UserPrivate => {
           console.error('Admin ensureUserDocuments fallback:', docErr);
           const fallbackEmail = fbUser.email || `${fbUser.uid}@local.user`;
           const fallbackName = fbUser.displayName || fallbackEmail.split('@')[0] || 'Admin';
-          profile = {
+          return {
             uid: fbUser.uid,
             email: fallbackEmail,
             username: fallbackName.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24) || 'admin',
@@ -329,36 +350,27 @@ export default function AdminApp() {
             notifUpdates: true,
             notifAnnouncements: true,
           };
-        }
-        setUserProfile(profile);
-        let adminFlag = false;
-        try {
-          const idToken = await fbUser.getIdToken(true);
-          const verifyRes = await fetch('/api/admin/auth/verify', {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${idToken}` },
-            cache: 'no-store',
-          });
-          if (verifyRes.ok) {
-            const verifyData = (await verifyRes.json()) as { authorized?: boolean };
-            adminFlag = verifyData?.authorized === true;
-          } else {
-            const errBody = (await verifyRes.json().catch(() => ({}))) as { error?: string };
-            if (errBody?.error) {
-              setAuthError(errBody.error);
-            }
-          }
-        } catch (verifyErr) {
-          console.error('Server admin verification error:', verifyErr);
-          setAuthError('Unable to verify administrator permissions with server. Please try again.');
-        }
+        });
 
+        const [adminFlag, profile] = await Promise.all([
+          verifyAdminPromise,
+          ensureProfilePromise,
+        ]);
+
+        if (auth.currentUser?.uid !== fbUser.uid) return;
+        setUserProfile(profile);
         setIsAdmin(adminFlag);
         if (adminFlag) {
           setAuthError('');
-          await ensureCategoriesIfNeeded(fbUser);
-          await seedVipEcosystemIfNeeded({ ...profile, role: 'admin' });
-          await loadAdminDataRef.current(true);
+        }
+        setAuthReady(true);
+
+        if (adminFlag) {
+          void (async () => {
+            await ensureCategoriesIfNeeded(fbUser).catch(() => {});
+            await seedVipEcosystemIfNeeded({ ...profile, role: 'admin' }).catch(() => {});
+            await loadAdminDataRef.current(true);
+          })();
         }
       } catch (err) {
         console.error('Admin auth hydration error:', err);

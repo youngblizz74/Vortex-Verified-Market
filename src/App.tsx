@@ -27,6 +27,7 @@ import {
 } from './lib/notifications';
 import { INITIAL_CATEGORIES } from './data/seedCatalog';
 import {
+  buildProvisionalUserProfile,
   deleteDownloadRecord,
   ensureUserDocuments,
   fetchApprovedApps,
@@ -521,14 +522,11 @@ export default function App() {
     }, 3 * 60 * 1000);
 
     void consumeGoogleRedirectResult(auth)
-      .then(async (cred) => {
+      .then((cred) => {
         if (cred?.user) {
-          try {
-            const profile = await ensureUserDocuments(cred.user);
-            setUserProfile(profile);
-          } catch (docErr) {
-            console.warn('ensureUserDocuments on redirect error:', docErr);
-          }
+          setUserProfile((prev) =>
+            prev?.uid === cred.user.uid ? prev : buildProvisionalUserProfile(cred.user)
+          );
         }
       })
       .catch((err) => {
@@ -642,12 +640,20 @@ export default function App() {
         return;
       }
 
+      // Immediately exit splash / sign-in gate while Firestore hydrates in background
+      setAccountDeletedNotice(null);
+      setUserProfile((prev) =>
+        prev?.uid === fbUser.uid ? prev : buildProvisionalUserProfile(fbUser)
+      );
+      setAuthReady(true);
+
       try {
-        let profile: UserPrivate;
+        let profile: UserPrivate | null = null;
         try {
           profile = await ensureUserDocuments(fbUser);
         } catch (docErr) {
-          const deleted = isAccountDeletedError(docErr) || (await isUserAccountDeleted(fbUser.uid));
+          const deleted =
+            isAccountDeletedError(docErr) || (await isUserAccountDeleted(fbUser.uid));
           if (deleted) {
             clearUserSessionState();
             setAccountDeletedNotice(
@@ -660,24 +666,11 @@ export default function App() {
             return;
           }
           console.error('ensureUserDocuments fallback:', docErr);
-          const fallbackEmail = fbUser.email || `${fbUser.uid}@local.user`;
-          const fallbackName = fbUser.displayName || fallbackEmail.split('@')[0] || 'Member';
-          profile = {
-            uid: fbUser.uid,
-            email: fallbackEmail,
-            username: fallbackName.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24) || 'member',
-            displayName: fallbackName,
-            photoURL: fbUser.photoURL || '',
-            bio: '',
-            role: 'user',
-            emailVerified: fbUser.emailVerified,
-            notifReleases: true,
-            notifUpdates: true,
-            notifAnnouncements: true,
-          };
         }
-        setAccountDeletedNotice(null);
-        setUserProfile(profile);
+        if (auth.currentUser?.uid !== fbUser.uid) return;
+        if (profile) {
+          setUserProfile(profile);
+        }
 
         const catalogOrNotifsPromise =
           catalogLoadedOnceRef.current || catalogPromiseRef.current
@@ -1214,25 +1207,15 @@ export default function App() {
     user?: import('firebase/auth').User,
     profile?: UserPrivate
   ) => {
+    setAccountDeletedNotice(null);
     if (profile) {
       setUserProfile(profile);
     } else if (user) {
-      const fallbackEmail = user.email || `${user.uid}@local.user`;
-      const fallbackName = user.displayName || fallbackEmail.split('@')[0] || 'Member';
-      setUserProfile({
-        uid: user.uid,
-        email: fallbackEmail,
-        username: fallbackName.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24) || 'member',
-        displayName: fallbackName,
-        photoURL: user.photoURL || '',
-        bio: '',
-        role: 'user',
-        emailVerified: user.emailVerified,
-        notifReleases: true,
-        notifUpdates: true,
-        notifAnnouncements: true,
-      });
+      setUserProfile((prev) =>
+        prev?.uid === user.uid ? prev : buildProvisionalUserProfile(user)
+      );
     }
+    setAuthReady(true);
     setShowAuthModal(false);
   };
 

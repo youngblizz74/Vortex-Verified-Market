@@ -13,7 +13,7 @@ import {
   formatFriendlyAuthError,
   isAuthorizedAdminOtpEmail,
 } from '../lib/adminOtpService';
-import { ensureUserDocuments } from '../lib/marketplaceService';
+import { buildProvisionalUserProfile, ensureUserDocuments } from '../lib/marketplaceService';
 import type { UserPrivate } from '../types/marketplace';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { AdminOtpRecoveryPanel } from './AdminOtpRecoveryPanel';
@@ -48,14 +48,11 @@ export function AuthModal({ initialMode = 'signin', onClose, onSuccess }: AuthMo
       const { credential, redirected } = await signInWithGoogleSmart(auth);
       const targetUser = credential?.user || auth.currentUser;
       if (!redirected && targetUser) {
-        let profile: UserPrivate | undefined;
-        try {
-          profile = await ensureUserDocuments(targetUser);
-        } catch (docErr) {
-          console.warn('ensureUserDocuments warning:', docErr);
-        }
-        onSuccess(targetUser, profile);
+        onSuccess(targetUser, buildProvisionalUserProfile(targetUser));
         onClose();
+        void ensureUserDocuments(targetUser).catch((docErr) => {
+          console.warn('ensureUserDocuments warning:', docErr);
+        });
       }
     } catch (err) {
       setError(formatFriendlyAuthError(err, 'market'));
@@ -100,32 +97,26 @@ export function AuthModal({ initialMode = 'signin', onClose, onSuccess }: AuthMo
           `Link ya kuweka neno jipya la siri imetumwa kwenye barua pepe yako (${trimmedEmail}). Tafadhali angalia inbox au spam folder yako ili uweke password mpya.`
         );
       } else if (mode === 'signup') {
+        const cleanName = name.trim().slice(0, 80);
         const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
-        if (name.trim()) {
-          await updateProfile(cred.user, { displayName: name.trim().slice(0, 80) }).catch(() => {});
-        }
-        await sendEmailVerification(cred.user).catch(() => {});
-        let profile: UserPrivate | undefined;
-        try {
-          profile = await ensureUserDocuments(cred.user);
-        } catch (docErr) {
-          console.warn('ensureUserDocuments warning:', docErr);
-        }
-        setNotice('Akaunti imetengenezwa kikamilifu! Unaingizwa sasa hivi…');
-        onSuccess(cred.user, profile);
-        window.setTimeout(() => {
-          onClose();
-        }, 600);
+        onSuccess(cred.user, buildProvisionalUserProfile(cred.user, cleanName));
+        onClose();
+        void (async () => {
+          if (cleanName) {
+            await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+          }
+          await sendEmailVerification(cred.user).catch(() => {});
+          await ensureUserDocuments(cred.user).catch((docErr) => {
+            console.warn('ensureUserDocuments warning:', docErr);
+          });
+        })();
       } else if (mode === 'signin') {
         const cred = await signInWithEmailAndPassword(auth, trimmedEmail, password);
-        let profile: UserPrivate | undefined;
-        try {
-          profile = await ensureUserDocuments(cred.user);
-        } catch (docErr) {
-          console.warn('ensureUserDocuments warning:', docErr);
-        }
-        onSuccess(cred.user, profile);
+        onSuccess(cred.user, buildProvisionalUserProfile(cred.user));
         onClose();
+        void ensureUserDocuments(cred.user).catch((docErr) => {
+          console.warn('ensureUserDocuments warning:', docErr);
+        });
       }
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);

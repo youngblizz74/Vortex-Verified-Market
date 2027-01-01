@@ -27,6 +27,7 @@ import {
 import { adminWipeServerStorage, sendNotificationEmail } from './api';
 import { INITIAL_CATEGORIES } from '../data/seedCatalog';
 import { slugifyId } from './format';
+import { buildProvisionalUserProfile } from './authProfile';
 import type {
   AppEntry,
   AppPricingType,
@@ -110,114 +111,149 @@ export function isInitialAdminEmail(email?: string | null, _emailVerified?: bool
   return Boolean(email && email.toLowerCase() === INITIAL_ADMIN_EMAIL.toLowerCase());
 }
 
-export async function ensureUserDocuments(user: User): Promise<UserPrivate> {
-  const userPath = `users/${user.uid}`;
-  const pubPath = `publicProfiles/${user.uid}`;
-  const userRef = doc(db, 'users', user.uid);
-  const pubRef = doc(db, 'publicProfiles', user.uid);
+export { buildProvisionalUserProfile };
 
-  try {
-    const adminByEmail = isInitialAdminEmail(user.email, user.emailVerified);
-    if (!adminByEmail) {
-      const deletedSnap = await getDoc(doc(db, 'deletedUsers', user.uid)).catch(() => null);
-      if (deletedSnap && deletedSnap.exists()) {
+const inFlightEnsureUserDocs = new Map<string, Promise<UserPrivate>>();
+
+export async function ensureUserDocuments(user: User): Promise<UserPrivate> {
+  const existingPromise = inFlightEnsureUserDocs.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const run = (async (): Promise<UserPrivate> => {
+    const userPath = `users/${user.uid}`;
+    const pubPath = `publicProfiles/${user.uid}`;
+    const userRef = doc(db, 'users', user.uid);
+    const pubRef = doc(db, 'publicProfiles', user.uid);
+
+    try {
+      const adminByEmail = isInitialAdminEmail(user.email, user.emailVerified);
+      const [deletedSnap, existingSnap, pubSnap] = await Promise.all([
+        adminByEmail
+          ? Promise.resolve(null)
+          : getDoc(doc(db, 'deletedUsers', user.uid)).catch(() => null),
+        getDoc(userRef),
+        getDoc(pubRef).catch(() => null),
+      ]);
+
+      if (!adminByEmail && deletedSnap && deletedSnap.exists()) {
         throw new Error(ACCOUNT_DELETED_ERROR);
       }
-    }
 
-    const existingSnap = await getDoc(userRef);
+      if (existingSnap.exists()) {
+        const data = existingSnap.data() as UserPrivate;
+        const followUps: Array<Promise<unknown>> = [];
 
-    if (existingSnap.exists()) {
-      const data = existingSnap.data() as UserPrivate;
-      const pubSnap = await getDoc(pubRef).catch(() => null);
-      if (pubSnap && !pubSnap.exists()) {
-        await setDoc(pubRef, {
-          uid: user.uid,
-          username: data.username || slugifyId(user.displayName || user.email || 'member').slice(0, 28) || 'member',
-          displayName: (data.displayName || user.displayName || 'Member').slice(0, 80),
-          photoURL: data.photoURL || user.photoURL || '',
-          bio: data.bio || '',
-          isDeveloper: false,
-          developerId: '',
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }
-      if (adminByEmail) {
-        await setDoc(doc(db, 'admins', user.uid), {
-          uid: user.uid,
-          email: user.email || data.email,
-          createdAt: serverTimestamp(),
-        }).catch(() => {});
-        if (data.role !== 'admin') {
-          await updateDoc(userRef, {
-            role: 'admin',
-            emailVerified: true,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-          return { ...data, role: 'admin', emailVerified: true };
+        if (pubSnap && !pubSnap.exists()) {
+          followUps.push(
+            setDoc(pubRef, {
+              uid: user.uid,
+              username:
+                data.username ||
+                slugifyId(user.displayName || user.email || 'member').slice(0, 28) ||
+                'member',
+              displayName: (data.displayName || user.displayName || 'Member').slice(0, 80),
+              photoURL: data.photoURL || user.photoURL || '',
+              bio: data.bio || '',
+              isDeveloper: false,
+              developerId: '',
+              updatedAt: serverTimestamp(),
+            }).catch(() => {})
+          );
         }
+
+        let upgradedAdmin = false;
+        if (adminByEmail) {
+          followUps.push(
+            setDoc(doc(db, 'admins', user.uid), {
+              uid: user.uid,
+              email: user.email || data.email,
+              createdAt: serverTimestamp(),
+            }).catch(() => {})
+          );
+          if (data.role !== 'admin') {
+            upgradedAdmin = true;
+            followUps.push(
+              updateDoc(userRef, {
+                role: 'admin',
+                emailVerified: true,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {})
+            );
+          }
+        }
+
+        if (followUps.length > 0) {
+          await Promise.all(followUps);
+        }
+
+        return upgradedAdmin ? { ...data, role: 'admin', emailVerified: true } : data;
       }
-      return data;
-    }
 
-    const email = user.email || `${user.uid}@local.user`;
-    const baseName = (user.displayName || email.split('@')[0] || 'Member').trim() || 'Member';
-    const rawSlug = slugifyId(baseName).slice(0, 28);
-    const username = rawSlug.length >= 2 ? rawSlug : `${rawSlug || 'member'}_vtx`.slice(0, 28);
-    const rawPhoto = (user.photoURL || '').trim();
-    const photoURL =
-      rawPhoto.length <= 500 && (rawPhoto.startsWith('https://') || rawPhoto.startsWith('http://'))
-        ? rawPhoto
-        : '';
-
-    const newPrivate: Record<string, unknown> = {
-      uid: user.uid,
-      email: email.slice(0, 200),
-      username,
-      displayName: baseName.slice(0, 80),
-      photoURL,
-      bio: '',
-      role: adminByEmail ? 'admin' : 'user',
-      emailVerified: user.emailVerified,
-      notifReleases: true,
-      notifUpdates: true,
-      notifAnnouncements: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-
-    const newPublic: Record<string, unknown> = {
-      uid: user.uid,
-      username,
-      displayName: baseName.slice(0, 80),
-      photoURL,
-      bio: '',
-      isDeveloper: false,
-      developerId: '',
-      updatedAt: serverTimestamp(),
-    };
-
-    await setDoc(userRef, newPrivate);
-    await setDoc(pubRef, newPublic);
-
-    if (adminByEmail) {
-      await setDoc(doc(db, 'admins', user.uid), {
-        uid: user.uid,
-        email,
+      const baseProfile = buildProvisionalUserProfile(user);
+      const newPrivate: Record<string, unknown> = {
+        uid: baseProfile.uid,
+        email: baseProfile.email,
+        username: baseProfile.username,
+        displayName: baseProfile.displayName,
+        photoURL: baseProfile.photoURL,
+        bio: '',
+        role: adminByEmail ? 'admin' : 'user',
+        emailVerified: user.emailVerified,
+        notifReleases: true,
+        notifUpdates: true,
+        notifAnnouncements: true,
         createdAt: serverTimestamp(),
-      }).catch(() => {});
-    }
+        updatedAt: serverTimestamp(),
+      };
 
-    return {
-      ...(newPrivate as unknown as UserPrivate),
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-  } catch (err) {
-    if (isAccountDeletedError(err)) {
-      throw err;
+      const newPublic: Record<string, unknown> = {
+        uid: baseProfile.uid,
+        username: baseProfile.username,
+        displayName: baseProfile.displayName,
+        photoURL: baseProfile.photoURL,
+        bio: '',
+        isDeveloper: false,
+        developerId: '',
+        updatedAt: serverTimestamp(),
+      };
+
+      const writes: Array<Promise<unknown>> = [
+        setDoc(userRef, newPrivate),
+        setDoc(pubRef, newPublic),
+      ];
+      if (adminByEmail) {
+        writes.push(
+          setDoc(doc(db, 'admins', user.uid), {
+            uid: user.uid,
+            email: baseProfile.email,
+            createdAt: serverTimestamp(),
+          }).catch(() => {})
+        );
+      }
+      await Promise.all(writes);
+
+      return {
+        ...(newPrivate as unknown as UserPrivate),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+    } catch (err) {
+      if (isAccountDeletedError(err)) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.WRITE, userPath || pubPath);
     }
-    handleFirestoreError(err, OperationType.WRITE, userPath || pubPath);
+  })();
+
+  inFlightEnsureUserDocs.set(user.uid, run);
+  try {
+    return await run;
+  } finally {
+    if (inFlightEnsureUserDocs.get(user.uid) === run) {
+      inFlightEnsureUserDocs.delete(user.uid);
+    }
   }
 }
 
