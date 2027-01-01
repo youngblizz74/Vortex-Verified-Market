@@ -133,6 +133,7 @@ const AuthModal = lazy(() =>
 const BlizzBotWidget = lazy(() =>
   import('./components/BlizzBotWidget').then((m) => ({ default: m.BlizzBotWidget }))
 );
+import { UserAuthGate } from './components/UserAuthGate';
 import { formatDate, isSafeUrl } from './lib/format';
 import {
   evaluateAchievements,
@@ -1235,6 +1236,20 @@ export default function App() {
     setShowAuthModal(false);
   };
 
+  // 1. Initial Auth Loading State
+  if (!authReady) {
+    return (
+      <ErrorBoundary>
+        <VortexSplashScreen
+          active={true}
+          logoSrc={`${import.meta.env.BASE_URL}pwa-512x512.png?v=bot3`}
+          logoAlt="Vortex"
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  // 2. Legal Policy Pages (accessible for reading policies)
   if (isLegalPageKey(view)) {
     return (
       <ErrorBoundary>
@@ -1250,15 +1265,22 @@ export default function App() {
             user={userProfile}
             onBack={() => navigate('home')}
             onOpenPage={(key) => navigate(key)}
-            onRequestAuth={() => setShowAuthModal(true)}
+            onRequestAuth={() => navigate('home')}
           />
-          {showAuthModal && (
-            <AuthModal
-              onClose={() => setShowAuthModal(false)}
-              onSuccess={handleAuthSuccess}
-            />
-          )}
         </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  // 3. Mandatory User Sign-In Gate: Block user from doing anything before signing in
+  if (!userProfile) {
+    return (
+      <ErrorBoundary>
+        <UserAuthGate
+          onSuccess={handleAuthSuccess}
+          accountDeletedNotice={accountDeletedNotice}
+          onOpenLegalPage={(pageKey) => navigate(pageKey)}
+        />
       </ErrorBoundary>
     );
   }
@@ -1266,7 +1288,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <VortexSplashScreen
-        active={!authReady || loadingCatalog}
+        active={loadingCatalog}
         logoSrc={`${import.meta.env.BASE_URL}pwa-512x512.png?v=bot3`}
         logoAlt="Vortex"
       />
