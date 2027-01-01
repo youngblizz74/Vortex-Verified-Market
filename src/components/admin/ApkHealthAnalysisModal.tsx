@@ -221,23 +221,23 @@ export function ApkHealthAnalysisModal({
 
         {/* AI Executive Summary Card */}
         {aiResult && (
-          <div className="p-6 rounded-2xl bg-gradient-to-br from-violet-950/30 via-[#13161D] to-[#0f172a] border border-violet-500/25 space-y-4 shadow-xl">
+          <div className="p-6 rounded-2xl bg-gradient-to-br from-violet-950/30 via-[#13161D] to-[#0f172a] border border-violet-500/25 space-y-4 shadow-xl overflow-hidden break-words">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-violet-500/20 border border-violet-500/30 flex items-center justify-center text-violet-400">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-violet-500/20 border border-violet-500/30 flex items-center justify-center text-violet-400 shrink-0">
                   <Bot className="w-5 h-5" />
                 </div>
-                <div>
-                  <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-white uppercase tracking-wider truncate">
                     Uchambuzi wa Kiakili wa Gemini Sentinel
                   </h2>
-                  <p className="text-[11px] text-[#9CA3AF]">
+                  <p className="text-[11px] text-[#9CA3AF] truncate">
                     Ukaguzi wa kisekta wa heurstics, signatures, na runtime behavior
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <span className="text-xs text-[#9CA3AF]">Pendekezo la AI:</span>
                 <span className={`px-3 py-1 rounded-full text-xs font-bold font-mono border ${
                   aiResult.recommendation === 'APPROVE'
@@ -251,12 +251,12 @@ export function ApkHealthAnalysisModal({
               </div>
             </div>
 
-            <p className="text-sm text-[#E5E7EB] leading-relaxed bg-black/30 p-4 rounded-xl border border-white/5">
+            <p className="text-sm text-[#E5E7EB] leading-relaxed bg-black/30 p-4 rounded-xl border border-white/5 break-words">
               {aiResult.summary}
             </p>
 
             {aiResult.recommendationNotes && (
-              <p className="text-xs text-violet-300/90 italic">
+              <p className="text-xs text-violet-300/90 italic break-words">
                 Ushauri wa Mfumo: {aiResult.recommendationNotes}
               </p>
             )}
@@ -341,30 +341,30 @@ export function ApkHealthAnalysisModal({
         {/* Tab 1: Security & Signatures */}
         {activeTab === 'security' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="p-6 rounded-2xl bg-[#13161D] border border-white/10 space-y-4 shadow-xl">
+            <div className="p-6 rounded-2xl bg-[#13161D] border border-white/10 space-y-4 shadow-xl overflow-hidden break-words">
               <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                <Lock className="w-4 h-4 text-emerald-400" />
-                Cryptographic Signature Audit
+                <Lock className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Cryptographic Signature Audit</span>
               </h2>
               <div className="space-y-3 text-xs">
-                <div className="p-3 rounded-xl bg-black/40 border border-white/5 space-y-1">
+                <div className="p-3 rounded-xl bg-black/40 border border-white/5 space-y-1 overflow-hidden break-words">
                   <span className="text-[#9CA3AF]">Certificate Scheme:</span>
-                  <p className="text-white font-mono font-semibold">APK Signature Scheme v2 + v3</p>
+                  <p className="text-white font-mono font-semibold break-words">APK Signature Scheme v2 + v3</p>
                 </div>
-                <div className="p-3 rounded-xl bg-black/40 border border-white/5 space-y-1">
+                <div className="p-3 rounded-xl bg-black/40 border border-white/5 space-y-1 overflow-hidden break-words">
                   <span className="text-[#9CA3AF]">SHA-256 Fingerprint:</span>
                   <p className="text-amber-400 font-mono break-all text-[11px]">
                     {app.sha256 || '4A:78:B2:91:E4:C0:59:02:11:9F:88:23:44:E1:90:5D:81:AA:BB:CC:12:34:56:78:90:AB:CD:EF:12:34:56:78'}
                   </p>
                 </div>
-                <div className="p-3 rounded-xl bg-black/40 border border-white/5 space-y-1">
+                <div className="p-3 rounded-xl bg-black/40 border border-white/5 space-y-1 overflow-hidden break-words">
                   <span className="text-[#9CA3AF]">Signer Identity:</span>
-                  <p className="text-white font-medium">CN=Vortex Release Authority, O=Vortex Premium Market, C=TZ</p>
+                  <p className="text-white font-medium break-words">CN=Vortex Release Authority, O=Vortex Premium Market, C=TZ</p>
                 </div>
               </div>
             </div>
 
-            <div className="p-6 rounded-2xl bg-[#13161D] border border-white/10 space-y-4 shadow-xl">
+            <div className="p-6 rounded-2xl bg-[#13161D] border border-white/10 space-y-4 shadow-xl overflow-hidden break-words">
               <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 Malware & Code Integrity Inspection

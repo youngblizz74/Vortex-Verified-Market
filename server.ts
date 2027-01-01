@@ -688,6 +688,37 @@ async function computeFileIntegrityAsync(storageId: string): Promise<ApkIntegrit
   if (isStoragePoolConfigured()) {
     const pooled = await headPooledObject(storageId);
     if (pooled && pooled.fileSizeBytes > 0) {
+      if (filePath && !fs.existsSync(filePath)) {
+        try {
+          const streamResult = await openPooledObjectStream(storageId);
+          if (streamResult) {
+            fs.mkdirSync(APK_DIR, { recursive: true });
+            const writeStream = fs.createWriteStream(filePath);
+            await new Promise<void>((resolve, reject) => {
+              writeStream.on('finish', () => resolve());
+              writeStream.on('error', (err) => reject(err));
+              streamResult.stream.on('error', (err) => reject(err));
+              streamResult.stream.pipe(writeStream);
+            });
+          }
+        } catch (err) {
+          console.warn('[computeFileIntegrityAsync] Failed to cache remote pool APK locally:', err);
+        }
+      }
+      if (filePath && fs.existsSync(filePath)) {
+        const stat = await fs.promises.stat(filePath);
+        if (stat.isFile() && stat.size > 0) {
+          const sha256 = await computeFileSha256Stream(filePath);
+          return {
+            storageId,
+            available: true,
+            fileSizeBytes: stat.size,
+            fileSizeLabel: formatBytes(stat.size),
+            sha256,
+          };
+        }
+      }
+
       return {
         storageId: pooled.storageId,
         available: true,
@@ -7705,6 +7736,7 @@ app.post('/api/admin/ai/scan-apk', requireAuth, async (req: AuthedRequest, res: 
   };
 
   if (apkStorageId) {
+    await computeFileIntegrityAsync(apkStorageId);
     const filePath = resolveConfinedPath(APK_DIR, apkStorageId);
     if (filePath && fs.existsSync(filePath)) {
       diskInspection = await inspectApkArchiveOnDisk(filePath);
