@@ -1301,8 +1301,11 @@ app.get('/api/health', (_req, res) => {
   } catch {
     uploadedAssetsCount = 0;
   }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.json({
     status: 'ok',
+    uptimeSec: Math.round(process.uptime()),
     packagesAvailable: showcaseIntegrityMap.size + uploadedPackagesCount,
     showcasePackagesCount: showcaseIntegrityMap.size,
     uploadedPackagesCount,

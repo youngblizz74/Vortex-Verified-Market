@@ -11,6 +11,9 @@ import {
   Loader2,
   Globe,
   Save,
+  Zap,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -20,6 +23,10 @@ import {
   fetchPaymentGatewaysStatus,
   fetchStorageStatus,
 } from '../../lib/api';
+import {
+  wakeServerWithRetry,
+  type ServerHealthSnapshot,
+} from '../../lib/serverWake';
 import {
   adminFetchUsers,
   fetchAllAppsForAdmin,
@@ -51,6 +58,71 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
   const [checks, setChecks] = useState<DiagnosticCheckItem[]>([]);
   const [globalAppUrlInput, setGlobalAppUrlInput] = useState('');
   const [savingAppUrl, setSavingAppUrl] = useState(false);
+  const [wakingServer, setWakingServer] = useState(false);
+  const [wakeResult, setWakeResult] = useState<ServerHealthSnapshot | null>(null);
+  const [wakeAttempt, setWakeAttempt] = useState(0);
+  const [copiedHealthUrl, setCopiedHealthUrl] = useState(false);
+
+  const healthCheckUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/health` : '/api/health';
+
+  const handleWakeServer = useCallback(async () => {
+    setWakingServer(true);
+    setWakeAttempt(0);
+    setError('');
+    setNotice('');
+    try {
+      const snap = await wakeServerWithRetry({
+        maxAttempts: 5,
+        retryDelayMs: 2_500,
+        timeoutMs: 12_000,
+        onAttempt: (attemptSnap) => {
+          setWakeAttempt(attemptSnap.attempts);
+          setWakeResult(attemptSnap);
+        },
+      });
+      setWakeResult(snap);
+      if (snap.ok) {
+        setNotice(
+          `Server iko hewani (${snap.latencyMs ?? 0}ms, jaribio #${snap.attempts}${
+            snap.persistenceMode ? ` • ${snap.persistenceMode}` : ''
+          }).`
+        );
+        window.setTimeout(() => setNotice(''), 5000);
+      } else if (snap.state === 'static') {
+        setError(
+          'Hii ni static hosting (kama GitHub Pages) ambayo haina backend server ya kuamsha. Tumia link ya live server (mfano Render).'
+        );
+      } else if (snap.state === 'offline') {
+        setError('Hakuna mtandao wa intaneti. Angalia connection yako kisha jaribu tena.');
+      } else {
+        setError(`Server haijajibu baada ya majaribio ${snap.attempts}: ${snap.error || 'Unknown error'}`);
+      }
+    } finally {
+      setWakingServer(false);
+    }
+  }, []);
+
+  const handleCopyHealthUrl = useCallback(async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(healthCheckUrl);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = healthCheckUrl;
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
+      setCopiedHealthUrl(true);
+      window.setTimeout(() => setCopiedHealthUrl(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  }, [healthCheckUrl]);
 
   const runLiveDiagnostics = useCallback(async () => {
     setCheckingHealth(true);
@@ -328,7 +400,18 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={wakingServer}
+            onClick={() => {
+              void handleWakeServer();
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-60"
+          >
+            {wakingServer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+            <span>{wakingServer ? `Inaamsha... (${wakeAttempt || 1}/5)` : 'Amsha Server'}</span>
+          </button>
           <button
             type="button"
             disabled={backingUp}
@@ -337,6 +420,74 @@ export function AdminDiagnosticsTab({ adminUser, onRefresh }: AdminDiagnosticsTa
           >
             {backingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <HardDrive className="w-4 h-4" />}
             <span>{backingUp ? 'Exporting...' : 'Export Database Backup'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Wake Server & External Keep-Alive Setup */}
+      <div className="p-6 rounded-2xl bg-[#13161D] border border-white/10 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
+          <div className="flex items-center gap-2.5">
+            <Zap className="w-5 h-5 text-emerald-400" />
+            <h3 className="font-display text-sm font-semibold text-white">
+              Kuamsha Server &amp; 24/7 Keep-Alive
+            </h3>
+          </div>
+          {wakeResult && (
+            <span
+              className={`text-[11px] font-mono font-bold uppercase ${
+                wakeResult.ok
+                  ? 'text-emerald-400'
+                  : wakeResult.state === 'waking'
+                    ? 'text-amber-300'
+                    : 'text-red-400'
+              }`}
+            >
+              {wakeResult.ok
+                ? `AWAKE · ${wakeResult.latencyMs ?? 0}ms`
+                : wakeResult.state === 'static'
+                  ? 'STATIC HOST (NO API)'
+                  : wakeResult.state === 'offline'
+                    ? 'OFFLINE'
+                    : `RETRY #${wakeResult.attempts} · ${wakeResult.error || 'ERROR'}`}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-[#9CA3AF] leading-relaxed">
+          App sasa inaiamsha server kiotomatiki ukiifungua. Kuzuia server ya <strong className="text-white">Render Free</strong> isilale hata hakuna mtu aliyeingia, copy link hii na uiweke kwenye <strong className="text-white">cron-job.org</strong> au <strong className="text-white">UptimeRobot</strong> ipige kila dakika 10:
+        </p>
+        <div className="flex flex-col sm:flex-row items-center gap-3">
+          <input
+            type="text"
+            readOnly
+            value={healthCheckUrl}
+            className="w-full flex-1 px-4 py-2.5 bg-[#0D0F13] border border-white/10 rounded-xl text-xs font-mono text-emerald-300 outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => void handleCopyHealthUrl()}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold transition-colors shrink-0"
+          >
+            {copiedHealthUrl ? (
+              <>
+                <Check className="w-4 h-4 text-emerald-400" />
+                <span>Imenakiliwa</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-4 h-4" />
+                <span>Copy Health URL</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            disabled={wakingServer}
+            onClick={() => void handleWakeServer()}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0D0F13] text-xs font-bold transition-colors disabled:opacity-60 shrink-0"
+          >
+            {wakingServer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+            <span>{wakingServer ? 'Inajaribu...' : 'Jaribu Kuamsha'}</span>
           </button>
         </div>
       </div>

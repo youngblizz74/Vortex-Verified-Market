@@ -19,6 +19,7 @@ import { NotificationToast } from './components/NotificationToast';
 import { VortexSplashScreen } from './components/VortexSplashScreen';
 import { auth, consumeGoogleRedirectResult, testFirestoreConnection } from './lib/firebase';
 import { fetchCatalogIntegrity } from './lib/api';
+import { startServerKeepAlive } from './lib/serverWake';
 import {
   getNotificationPermission,
   isNotificationAllowedByPrefs,
@@ -330,26 +331,17 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const pingServer = () => {
-      if (document.visibilityState !== 'visible') return;
-      void fetch('/api/health', { method: 'GET', cache: 'no-store' })
-        .then((response) => {
-          if (!response.ok) {
-            console.warn(`Server keep-alive heartbeat failed: HTTP ${response.status}`);
-          }
-        })
-        .catch((err: unknown) => {
-          console.warn('Server keep-alive heartbeat failed:', err);
-        });
-    };
-
-    pingServer();
-    const intervalId = window.setInterval(pingServer, 60 * 1000); // Ping every 1 min to keep Render server awake
-    document.addEventListener('visibilitychange', pingServer);
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', pingServer);
-    };
+    return startServerKeepAlive({
+      intervalMs: 90 * 1000,
+      maxAttempts: 3,
+      retryDelayMs: 3_000,
+      timeoutMs: 12_000,
+      onUpdate: (snap) => {
+        if (snap.state === 'error' && snap.error) {
+          console.warn(`Server wake heartbeat failed (${snap.attempts}): ${snap.error}`);
+        }
+      },
+    });
   }, []);
 
   useEffect(() => {
@@ -502,25 +494,6 @@ export default function App() {
     savePendingReferralFromUrl();
     testFirestoreConnection();
 
-    // Anti-Spin-Down Server Keep-Alive Heartbeat
-    const pingServerHealth = () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      fetch('/api/health', { method: 'GET', cache: 'no-store' }).catch(() => {});
-    };
-
-    pingServerHealth();
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        pingServerHealth();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const keepAliveTimer = window.setInterval(() => {
-      pingServerHealth();
-    }, 3 * 60 * 1000);
-
     void consumeGoogleRedirectResult(auth)
       .then((cred) => {
         if (cred?.user) {
@@ -567,8 +540,6 @@ export default function App() {
       setHomeAds(liveAds);
     });
     return () => {
-      window.clearInterval(keepAliveTimer);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubApps();
       unsubAds();
     };

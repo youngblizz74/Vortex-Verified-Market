@@ -40,6 +40,7 @@ import {
 } from '../lib/firebase';
 import { AdminOtpRecoveryPanel } from '../components/AdminOtpRecoveryPanel';
 import { formatFriendlyAuthError } from '../lib/adminOtpService';
+import { startServerKeepAlive } from '../lib/serverWake';
 import { runAutoEndExpiredSubscriptions } from '../lib/autoSubEnderService';
 import {
   ensureCategoriesIfNeeded,
@@ -298,6 +299,12 @@ export default function AdminApp() {
   useEffect(() => {
     testFirestoreConnection();
     void consumeGoogleRedirectResult().catch(() => null);
+    return startServerKeepAlive({
+      intervalMs: 90 * 1000,
+      maxAttempts: 3,
+      retryDelayMs: 3_000,
+      timeoutMs: 12_000,
+    });
   }, []);
 
   useEffect(() => {
